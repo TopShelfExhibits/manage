@@ -33,7 +33,7 @@ Naming rule: sheet headers are capitalized (`EditHistory`, `MetaData`); row obje
 
 Business keys are **not** used for row matching (see Row Identity). They are listed so readers can label rows.
 
-Saves rewrite a tab with only its mapped columns, so `EditHistory` is the only place guaranteed to carry row-level metadata across saves.
+Pack list and CACHE saves rewrite a tab with only its mapped columns; inventory saves leave unmapped columns in place, but those don't follow rows that move. `EditHistory` is the only place guaranteed to carry row-level metadata across saves.
 
 ---
 
@@ -149,8 +149,9 @@ Each `h[k]` entry stores the metadata of change *k* (`u`, `t`, `s`) and the **ol
 3. For *k* = 1, 2, …: state after `h[k]` = state after `h[k-1]` with every `o` in `h[k-1].c` applied. Keep one running copy, because `c` lists only changed fields.
 4. If the oldest entry is a creation marker (`c: []`), its state is the row as created. Otherwise, applying the oldest entry's `o` values gives the earliest known state (history may have been capped). A creation marker above older entries marks when a row arrived carrying history from elsewhere.
 
-`EditHistoryUtils.listItemOrigins` reads the same entries for a list field (e.g. a thumbnail gallery): for each item in the saved value, the newest change that added it, else the creation marker the history reaches with it present, else unknown.
 5. Ignore `c` items without `n` (planned move records) and the `p` array.
+
+`EditHistoryUtils.listItemOrigins` reads the same entries for a list field (e.g. a thumbnail gallery): for each item in the saved value, the newest change that added it, else the creation marker the history reaches with it present, else unknown.
 
 Applied scheduled entries are read like any other entry, using `t`.
 
@@ -231,6 +232,21 @@ To stay compatible, for every row written:
 
 ---
 
+## Pack List Grouping (`MetaData`)
+
+A pack list item row may carry a `grouping` object in its `metadata` (sheet column `MetaData`), so one master row stands for its children:
+
+```json
+{ "grouping": { "groupId": "G1234567890", "isGroupMaster": true } }
+```
+
+- Every row of a group shares `groupId`; the master has `isGroupMaster: true`, its children `false`. A row without `grouping` is not grouped.
+- Children immediately follow their master. Writers and exporters keep them there and keep the `grouping` object on every grouped row.
+- A child moved out of its group loses its `grouping`; a master left with no children loses its own.
+- Whether a group is expanded is UI state, never stored.
+
+---
+
 ## (Planned) Move Records
 
 Moves can be detected at save time from matching (a matched row whose position changed relative to its matched neighbors). If implemented, a move is recorded inside `c` as `{ "m": <previous position> }`. Only genuine reorders should be recorded, not position shifts caused by inserting or deleting other rows. Readers must ignore `c` items without `n`.
@@ -288,4 +304,5 @@ Field contract:
 | `QTY`               | `quantity`                   |
 | `Description`       | `description`                |
 | `NOTES`             | `notes`                      |
+| `Thumbnail`         | `thumbnail` (optional column) |
 | `EditHistory`       | `edithistory`                |

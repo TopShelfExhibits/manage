@@ -1,163 +1,32 @@
-# Locking System
+# Edit Locks
 
-## Purpose
+One user edits a sheet tab at a time. The lock is taken behind the first edit and released when the tab is saved or discarded.
 
-Prevent concurrent editing conflicts by locking spreadsheet tabs when users modify data.
+## Storage
 
-## Data Storage
+`CACHE` spreadsheet, `Locks` tab, a grid:
 
-**Location**: `CACHE` spreadsheet → `Locks` tab
+| A (`Lock Key`) | B… (one column per user email) |
+| --- | --- |
+| `PACK_LISTS:ATSC 2025 NAB` | `2026-11-20T15:04:11.000Z\|<deviceId>` |
 
-**Schema**:
-| Column | Description |
-|--------|-------------|
-| Spreadsheet | Spreadsheet name (e.g., `PACK_LISTS`, `INVENTORY`) |
-| Tab | Tab name (e.g., `ATSC 2025 NAB`, `ELECTRONICS`) |
-| User | User email who owns the lock |
-| Timestamp | ISO 8601 timestamp when lock was acquired |
+- A row per lock key (`<SPREADSHEET>:<tab>`), a column per user, added as needed. A cell holds the time the user took the lock and the device that holds it; blank or `0` means not held.
+- When several users hold a cell for one key, the oldest timestamp wins (`getOldestActiveLock`).
+- Proposals lock under `INVENTORY_PROPOSALS:<name>` (`PROPOSAL_LOCK_NAMESPACE`).
 
-## API Functions
+## Data layer (`application-utils.js`)
 
-### Core Lock Operations
+- `getLocksData` reads the grid. It is cached, so it is frozen, and it is kept current like sheet data: every lock change stamps `app_utils:getLocksData` in the Caching tab, and the poller always re-reads it on a lock stamp. A read with no answer throws rather than returning "nothing locked".
+- `lockSheet(spreadsheet, tab, user, deviceId)` and `unlockSheet` write one cell. A session's lock writes run one at a time (two new keys at once would claim the same row).
+- `forceUnlockSheet` (the hamburger menu's force unlock) and `releaseAllUserLocks`.
+- `Requests.getSheetLock`, `getPacklistLock`, `getInventoryLock` read one key; card grids show them through analysis configs ("Locked for edit by …").
 
-- `Requests.lockSheet(spreadsheet, tab, user)` - Acquire lock (mutation, no cache)
-- `Requests.unlockSheet(spreadsheet, tab, user)` - Release lock (mutation, no cache)
-- `Requests.getSheetLock(spreadsheet, tab)` - Get lock details (query, no cache)
+## Pages (`sheetLockMixin.js`)
 
-### Specialized Functions
+The mixin's header comment is the contract: the page provides `lockNamespace`, `lockKey`, `activeStore` and `isDirty`, and may define `afterCheckLockComplete` and `onLockAcquireFailed`.
 
-- `Requests.getPacklistLock(tabName)` - Get pack list lock (calls `getSheetLock('PACK_LISTS', tabName)`)
-- `Requests.getInventoryLock(tabName)` - Get inventory lock (calls `getSheetLock('INVENTORY', tabName)`)
-
-**All lock methods excluded from caching to ensure real-time status.**
-
-## Implementation Pattern
-
-### Table Components (Edit Views)
-
-**Data Properties**:
-
-- `isLocked` - This component owns the lock
-- `lockedByOther` - Locked by another user
-- `lockOwner` - Email of lock owner
-- `lockCheckComplete` - Initial check finished
-- `lockingInProgress` - Prevent concurrent lock operations
-
-**Helper Method** (eliminates code duplication):
-
-```javascript
-setLockState(isLocked, owner = null) {
-    this.isLocked = isLocked;
-    this.lockedByOther = owner && owner !== authState.user?.email;
-    this.lockOwner = owner;
-}
-```
-
-**Lifecycle**:
-
-1. `mounted()` → `checkLockStatus()` - Two-step check:
-   - **Step 1**: Check immediately for locks by other users (no wait for store)
-   - **Step 2**: If locked by current user, wait for store load to check for stale locks
-2. Watch `isDirty` → `handleLockState(isDirty)` - Auto lock/unlock
-   - `isDirty=true` → Acquire lock
-   - `isDirty=false` → Release lock
-   - Only executes if `lockCheckComplete` and not `lockedByOther`
-3. Watch `store.error` → Detect lock conflicts during save
-4. If locked by another user, prevent edit mode entry
-
-**Lock Check Optimization** (Jan 2026):
-
-- **Immediate check**: Query lock status for other users without waiting for data load
-  - Sets `lockedByOther` and `lockCheckComplete` immediately
-  - Edit button disabled instantly if another user has lock
-- **Deferred stale check**: Only wait for store load when checking current user's stale locks
-  - Requires `isDirty` to be accurate (needs loaded data)
-  - Removes stale locks automatically (lock held but data clean)
-
-**UI Integration**:
-
-- Disable "Edit" button until `lockCheckComplete` OR `lockedByOther`
-- Show "Locked by <username>" when `lockedByOther`
-- Extract username: `email.includes('@') ? email.split('@')[0] : email`
-
-### Cards Grid (List Views)
-
-**Analysis Configuration**:
-
-```javascript
-createAnalysisConfig(
-  Requests.getPacklistLock, // or getInventoryLock
-  "lockInfo",
-  "Checking lock status...",
-  ["title"],
-  [],
-  "lockInfo",
-);
-```
-
-**Card Formatting**:
-
-- Check `tab.lockInfo !== null` to determine lock status
-- Card color priority: **locked (white) > unsaved (red) > normal (gray/purple)**
-- Footer: `"Locked for edit by: <username>"` if locked
-
-## Lock Behavior
-
-### Acquisition
-
-- **Success**: User edits → table becomes dirty → lock acquired automatically
-- **Failure**: Another user has lock → show error, prevent editing
-- Lock updates timestamp if same user re-locks
-
-### Release
-
-- **Auto**: Table saved → becomes clean → lock released automatically
-- **Manual**: User clicks "Discard Changes" or navigates away while dirty
-- Only lock owner can release their lock
-
-### Conflict Resolution
-
-- Lock checks are real-time (no caching)
-- If edit mode entered while locked by another → auto-navigate to view mode
-- Failed lock acquisition shows who owns the lock
-
-## Example Usage
-
-### Pack Lists
-
-- **Cards**: Show lock status on all pack lists
-- **Table**: Lock acquired when editing, released on save
-
-### Inventory
-
-- **Cards**: Show lock status on category cards
-- **Table**: Lock acquired when editing category, released on save
-
-## Key Standards
-
-1. **Always call specialized lock functions** (`getPacklistLock`, `getInventoryLock`) in analysis configs
-2. **Extract usernames** from emails for display (`email.split('@')[0]`)
-3. **No caching** for any lock operations
-4. **Auto-manage locks** via dirty state watchers, not manual calls
-5. **White cards** indicate locked items in cards grids
-6. **Use `setLockState` helper** to update lock properties (eliminates duplication)
-7. **Minimal logging**: Keep only critical errors/warnings, avoid verbose state dumps
-8. **Two-step lock checks**: Immediate check for other users, deferred check for stale locks
-
-## Code Cleanup (Jan 2026)
-
-### Optimizations Applied
-
-1. **Extracted `setLockState` helper** - Eliminates 10+ duplicate lock state assignments
-2. **Reduced logging by ~70%** - Removed verbose state dumps and redundant logs
-3. **Simplified watchers** - Removed excessive conditional logging
-4. **Used `console.warn`** for actual warnings instead of `console.log`
-5. **Removed obvious comments** - Code is self-explanatory
-6. **Removed `checkAndAcquireLock`** from InventoryTable - Logic inlined to `handleCellEdit`
-
-### Results
-
-- **~180 lines removed** across PacklistTable and InventoryTable
-- **Console noise reduced 70%** (39 → 12 log statements)
-- **Consistent patterns** across both components
-- **Maintained all critical functionality** while improving maintainability
+- **Edit through `editWithLock(apply, revert, { action, undo })`.** It records the undo step, applies the change at once and takes the lock in the background. If someone else holds the lock it reverts, drops the undo step and, with `action`, says who holds it. Never wait on `acquireLockForEdit()` before an edit.
+- **Devices.** A lock names the browser profile that holds it (`getDeviceId`, kept in localStorage). The same user on another device sees a "Claim this device" banner (`lockedBySelf`, `claimLock`) instead of a silent takeover, since that session may have unsaved edits.
+- **On open**, `checkLockStatus` shows another user's lock at once, and releases this user's own stale lock once the store has loaded and holds no edits.
+- **During an outage** a lock request with no answer keeps the edit and asks again once connected.
+- **Outside a page** (adding to or committing a proposal), `acquireSheetLock` refuses when anyone else, or this user on another device, holds the lock.

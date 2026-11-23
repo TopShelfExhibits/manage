@@ -4346,7 +4346,7 @@ test('EDIT HISTORY', 'packlist round-trip keeps history and assigns identity', a
 });
 
 // ── Group 37: Edit History View ───────────────────────────────────────────────
-// Plan: docs/notes/inventory-edit-history-view-plan.md
+// Contract: docs/notes/metadata-implementation.md ("Reconstructing Past Row States")
 // FakeGoogle FURNITURE fixtures:
 //   CHAIR-003  qty 12, three history entries (restock +2, description edit, qty+notes edit)
 //   CHAIR-004  qty '', past-due scheduled change (+5)

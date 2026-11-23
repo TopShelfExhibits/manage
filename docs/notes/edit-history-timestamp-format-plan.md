@@ -4,7 +4,7 @@
 
 **Goal:** replace the decisecond timestamps in `EditHistory` with ISO 8601 strings that a person can read straight from the sheet cell and that any language can parse. Readers stay backwards compatible, so existing entries never need rewriting.
 
-**Related:** [metadata-implementation.md](metadata-implementation.md) (the EditHistory contract, which must be updated as part of this work) and [inventory-edit-history-view-plan.md](inventory-edit-history-view-plan.md).
+**Related:** [metadata-implementation.md](metadata-implementation.md) (the EditHistory contract, which must be updated as part of this work).
 
 ---
 
