@@ -2,7 +2,7 @@ import { html, TableComponent, Requests, getReactiveStore, NavigationRegistry, c
 import { resolveView } from '../../utils/views/resolveView.js';
 import { InventorySelectorModal } from './InventorySelectorModal.js';
 import { escapeHtml } from '../../utils/views/fieldFormat.js';
-import { sheetLockMixin } from '../../utils/sheetLockMixin.js';
+import { editLockMixin } from '../../utils/editLock.js';
 import { packlistIndexResolutionMixin } from '../interface/IndexResolutionModal.js';
 
 // Packlist Table Hamburger Menu Component
@@ -162,7 +162,7 @@ function crateColumnStyle(label) {
 }
 
 export const PacklistTable = {
-    mixins: [sheetLockMixin, packlistIndexResolutionMixin],
+    mixins: [editLockMixin, packlistIndexResolutionMixin],
     components: { TableComponent },
     inject: ['$modal', 'appContext', '$notify'],
     props: {
@@ -177,8 +177,10 @@ export const PacklistTable = {
             databaseItemHeaders: null,
             NavigationRegistry,
             PIECE_NUMBER,
+            editArea: 'packlists',
+            editSubject: 'pack list',
             lockNamespace: 'PACK_LISTS',
-            itemGroupVisibilityOverride: null,
+itemGroupVisibilityOverride: null,
             scheduleAttachment: null
         };
     },
@@ -291,18 +293,8 @@ export const PacklistTable = {
                     message: `Error: ${this.error}`,
                     visible: !!this.error
                 },
-                {
-                    key: 'lock',
-                    message: this.lockedBySelf
-                        ? 'You have this pack list open for editing on another device.'
-                        : `Locked for edit by: ${this.lockOwnerDisplay}`,
-                    visible: this.lockedByOther && !this.isPrinting,
-                    dismissible: false,
-                    action: this.lockedBySelf
-                        ? { label: 'Claim this device', fn: () => this.claimLock() }
-                        : null
-                },
-                {
+                { ...this.editBanner, visible: this.editBanner.visible && !this.isPrinting },
+{
                     key: 'conflict',
                     severity: SEVERITY.critical,
                     message: 'Another session changed this data while you have unsaved edits. Save to keep your changes or discard them.',
@@ -384,7 +376,8 @@ export const PacklistTable = {
             return banners;
         },
         
-        editMode() {
+        // Edit mode was asked for (the edit URL parameter)
+        editRequested() {
             let path = this.containerPath;
             if (!path && this.tabName) {
                 path = `packlist/${this.tabName}`;
@@ -395,6 +388,15 @@ export const PacklistTable = {
             );
             // Handle both boolean true and string "true" from URL parameters
             return params?.edit === true || params?.edit === 'true';
+        },
+        // Edit mode: asked for, and the page may edit (edit access, the lock free). While someone
+        // else holds the lock the page shows read-only, and returns to editing when it's released.
+        editMode() {
+            return this.editRequested && this.allowEdit;
+        },
+        // Unsaved edits (a restored backup) open edit mode once the page may edit
+        needsEditParam() {
+            return !!this.tabName && this.isDirty && !this.editRequested && this.allowEdit;
         }
     },
     watch: {
@@ -404,24 +406,18 @@ export const PacklistTable = {
             },
             immediate: true
         },
-        // Entering edit is a parameter-only change (the page isn't remounted), so re-check the
-        // lock here as mount used to, and leave edit mode when another user holds it
-        async editMode(isEdit) {
-            if (!isEdit || !this.tabName) return;
-            await this.checkLockStatus();
-            if (this.editMode && this.lockedByOther) this.onForeignLockWhileClean();
+        // Entering edit is a parameter-only change (the page isn't remounted): re-check the lock
+        editRequested(isEdit) {
+            if (isEdit && this.tabName) this.checkLockStatus();
         },
-        isDirty(newValue) {
-            if (newValue && !this.editMode && this.tabName && !this.lockedByOther && this.lockCheckComplete) {
-                const editPath = NavigationRegistry.buildPathWithCurrentParams(
-                    `packlist/${this.tabName}`,
-                    this.appContext?.currentPath,
-                    { edit: true }
-                );
-                this.$emit('navigate-to-path', { targetPath: editPath, replaceHistory: true });
-            }
-
-            this.handleLockState(newValue);
+        needsEditParam(needed) {
+            if (!needed) return;
+            const editPath = NavigationRegistry.buildPathWithCurrentParams(
+                `packlist/${this.tabName}`,
+                this.appContext?.currentPath,
+                { edit: true }
+            );
+            this.$emit('navigate-to-path', { targetPath: editPath, replaceHistory: true });
         }
     },
     beforeUnmount() {
@@ -432,18 +428,6 @@ export const PacklistTable = {
         if (this.tabName) {
             this.initializeStore();
             await this.checkLockStatus();
-            
-            if (this.editMode && this.lockedByOther) {
-                const currentParams = NavigationRegistry.getParametersForContainer(
-                    `packlist/${this.tabName}`,
-                    this.appContext?.currentPath
-                );
-                const { edit, ...paramsWithoutEdit } = currentParams;
-                    this.$emit('navigate-to-path', {
-                        targetPath: NavigationRegistry.buildPath(`packlist/${this.tabName}`, paramsWithoutEdit),
-                        replaceHistory: true
-                    });
-            }
         }
 
         // Watch for tabName changes to handle direct URL navigation
@@ -451,18 +435,6 @@ export const PacklistTable = {
             if (newTabName && !this.packlistTableStore) {
                 this.initializeStore();
                 await this.checkLockStatus();
-                
-                if (this.editMode && this.lockedByOther) {
-                    const currentParams = NavigationRegistry.getParametersForContainer(
-                        `packlist/${newTabName}`,
-                        this.appContext?.currentPath
-                    );
-                    const { edit, ...paramsWithoutEdit } = currentParams;
-                    this.$emit('navigate-to-path', {
-                        targetPath: NavigationRegistry.buildPath(`packlist/${newTabName}`, paramsWithoutEdit),
-                        replaceHistory: true
-                    });
-                }
             }
         }, { immediate: true });
         
@@ -480,17 +452,7 @@ export const PacklistTable = {
     },
     methods: {
         isMarkedForDeletion,
-        onForeignLockWhileClean() {
-            if (!this.tabName) return;
-
-            const viewPath = NavigationRegistry.buildPathWithCurrentParams(
-                `packlist/${this.tabName}`,
-                this.appContext?.currentPath,
-                { edit: undefined }
-            );
-            this.$emit('navigate-to-path', { targetPath: viewPath, replaceHistory: true });
-        },
-        async _reloadAfterPacklistAttachmentChange(packlistTitle) {
+async _reloadAfterPacklistAttachmentChange(packlistTitle) {
             this.scheduleAttachment = await Requests.getPacklistScheduleAttachment(packlistTitle);
         },
         initializeStore() {
@@ -635,53 +597,13 @@ export const PacklistTable = {
             }
         },
         
-        afterCheckLockComplete() {
-            this.$nextTick(() => {
-                if (this.isDirty && !this.editMode && this.tabName && !this.lockedByOther) {
-                    const editPath = NavigationRegistry.buildPathWithCurrentParams(
-                        `packlist/${this.tabName}`,
-                        this.appContext?.currentPath,
-                        { edit: true }
-                    );
-                    this.$emit('navigate-to-path', { targetPath: editPath, replaceHistory: true });
-                }
-            });
-        },
-
-        onLockAcquireFailed(lockInfo) {
-            if (this.packlistTableStore) {
-                this.packlistTableStore.setData(this.packlistTableStore.originalData);
-            }
-            if (this.editMode) {
-                const viewPath = NavigationRegistry.buildPathWithCurrentParams(
-                    `packlist/${this.tabName}`,
-                    this.appContext?.currentPath,
-                    { edit: undefined }
-                );
-                this.$emit('navigate-to-path', { targetPath: viewPath, replaceHistory: true });
-            }
-            this.$modal.alert(`Cannot edit: this pack list is locked by ${lockInfo?.user || 'another user'}`, 'Locked');
-        },
-        
         // cell-edit contract: (rowIndex, columnKey, value). The value shows at once (editWithLock);
-        // if someone else holds the lock it's put back and the page leaves edit mode.
+        // if someone else holds the lock it's put back, and the page shows read-only.
         async handleCellEdit(rowIdx, colKey, value) {
             const row = colKey && this.mainTableData[rowIdx];
             if (!row) return;
             const previous = row[colKey];
-            if (await this.editWithLock(() => { row[colKey] = value; }, () => { row[colKey] = previous; })) return;
-            if (!this.lockOwner) return;
-            if (this.editMode) {
-                const { edit, ...paramsWithoutEdit } = NavigationRegistry.getParametersForContainer(
-                    `packlist/${this.tabName}`,
-                    this.appContext?.currentPath
-                );
-                this.$emit('navigate-to-path', {
-                    targetPath: NavigationRegistry.buildPath(`packlist/${this.tabName}`, paramsWithoutEdit),
-                    replaceHistory: true
-                });
-            }
-            this.$modal.alert(`Cannot edit: this pack list is locked by ${this.lockOwnerDisplay}`, 'Locked');
+            await this.editWithLock(() => { row[colKey] = value; }, () => { row[colKey] = previous; }, { action: 'edit' });
         },
         handleAddCrate() {
             // Capture state for undo before adding crate
@@ -1309,10 +1231,10 @@ export const PacklistTable = {
                         <div class="button-bar">
                             <!-- Edit Mode Toggle -->
                             <template v-if="!editMode">
-                                <button 
+                                <button v-if="editPermitted"
                                     @click="() => tabName ? $emit('navigate-to-path', NavigationRegistry.buildPathWithCurrentParams('packlist/' + tabName, appContext?.currentPath, { edit: true })) : null"
-                                    :disabled="!lockCheckComplete || lockedByOther"
-                                    :title="!lockCheckComplete ? 'Checking lock status...' : (lockedByOther ? 'Locked by ' + (lockOwner.includes('@') ? lockOwner.split('@')[0] : lockOwner) : 'Edit this pack list')"
+                                    :disabled="!allowEdit"
+                                    :title="allowEdit ? 'Edit this pack list' : (lockCheckComplete ? 'Locked by ' + lockOwnerDisplay : 'Checking lock status...')"
                                     class="small"
                                 >
                                     Edit
@@ -1339,10 +1261,7 @@ export const PacklistTable = {
                             <button v-if="!editMode" @click="handlePrint" :disabled="isLoading || isAnalyzing" class="button-symbol white" title="Print Packlist">
                                 <span class="material-symbols-outlined">print</span>
                             </button>
-                            <!--this was moved span v-if="!editMode && lockedByOther" style="margin-left: 1rem; color: var(--color-text-secondary);">
-                                Locked by {{ lockOwner.includes('@') ? lockOwner.split('@')[0] : lockOwner }}
-                            </span-->
-                        </div>
+</div>
                     </template>
                     <template #cell="{ row, rowIndex, field: column, onInnerTableDirty }">
                         <template v-if="column && column.key === PIECE_NUMBER">

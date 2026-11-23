@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, NavigationRegistry } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, NavigationRegistry, canEdit } from '../../index.js';
 import { IndexResolutionComponent } from '../interface/IndexResolutionModal.js';
 
 /**
@@ -55,8 +55,13 @@ export const IndexMismatchReport = {
         loadingMessage() {
             return this.reportStore?.loadingMessage || 'Scanning index references...';
         },
+        // Resolving edits the schedule's references: offered to users who may edit the schedule
+        mayResolve() {
+            return canEdit('schedule');
+        },
         // Primary action: Resolve (in-place, labelled; the trailing action cell)
         resolveAction() {
+            if (!this.mayResolve) return null;
             return { run: (row) => this.openResolutionModal(row), label: 'Resolve' };
         },
         tableData() {
@@ -231,7 +236,7 @@ export const IndexMismatchReport = {
             :fields="MISMATCH_FIELDS"
             :rows="tableData"
             :registry="MISMATCH_VIEWS"
-            edit-mode="batch"
+            :edit-mode="mayResolve ? 'batch' : 'none'"
             :action="resolveAction"
             :original-data="reportStore?.originalData || []"
             :is-loading="isLoading"

@@ -1,5 +1,5 @@
 import { html } from '../index.js';
-import { authState } from '../index.js';
+import { authState, isAdmin } from '../index.js';
 import { URLRouter, redirectPath } from './urlRouter.js';
 import { DashboardRegistry } from './DashboardRegistry.js';
 import { parseSearchParameters } from '../../data_management/utils/helpers.js';
@@ -56,6 +56,16 @@ export const NavigationRegistry = {
             displayName: 'Reports',
             icon: 'assessment',
             isMainSection: true,
+            children: {}
+        },
+
+        // Admin: edit access and admin tools. In the primary navigation for admins only (adminOnly)
+        admin: {
+            path: 'admin',
+            displayName: 'Admin',
+            icon: 'admin_panel_settings',
+            isMainSection: true,
+            adminOnly: true,
             children: {}
         },
 
@@ -120,11 +130,12 @@ export const NavigationRegistry = {
     },
 
     /**
-     * Quick access to main navigation items (for primary nav bar)
+     * Main navigation items (for primary nav bar); admin-only sections for admins. Reactive: read it
+     * in a computed property.
      */
     get primaryNavigation() {
         return Object.entries(this.routes)
-            .filter(([key, route]) => route.isMainSection)
+            .filter(([key, route]) => route.isMainSection && (!route.adminOnly || isAdmin()))
             .map(([key, route]) => ({
                 id: key,
                 title: route.displayName,

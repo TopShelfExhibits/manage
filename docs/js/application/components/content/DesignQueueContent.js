@@ -1,4 +1,4 @@
-import { html, Requests, DataView, getReactiveStore, invalidateCache, ScheduleFilterSelect, createAnalysisConfig, Priority } from '../../index.js';
+import { html, Requests, DataView, getReactiveStore, invalidateCache, ScheduleFilterSelect, createAnalysisConfig, Priority, canEdit } from '../../index.js';
 import { buildScheduleFields } from '../../../data_management/abstraction/scheduleFields.js';
 import { isInstantColumn, identityKey, columnText } from '../../../data_management/utils/instant-write-config.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
@@ -118,6 +118,10 @@ export const DesignQueueContent = {
         };
     },
     computed: {
+        // Instant edits for users who may edit the schedule; read-only for everyone else
+        editMode() {
+            return canEdit('schedule') ? 'instant' : 'none';
+        },
         basePath() {
             return (this.containerPath || 'schedule/design-queue').split('?')[0];
         },
@@ -324,7 +328,7 @@ export const DesignQueueContent = {
                 :patches="patches"
                 :container-path="containerPath"
                 :navigate-to-path="navigateToPath"
-                edit-mode="instant"
+                :edit-mode="editMode"
                 :commit-cells="commitCells"
                 :decorations="decorations"
                 :decoration-keys="SHIP_RETURN_DECORATION_KEYS"

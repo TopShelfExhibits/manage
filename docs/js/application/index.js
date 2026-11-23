@@ -9,7 +9,7 @@ export { WORK_CATEGORIES, WORK_ALL_DONE_COLUMN, resolveWorkSettings } from '../d
 
 // Utils
 export { html } from './utils/template-helpers.js';
-export { Auth, authState, isTemporaryAdmin, isAuthError, isNetworkError, isIntegrityError, AUTH_STATUS } from './utils/auth.js';
+export { Auth, authState, editAccess, canEdit, isAdmin, isAuthError, isNetworkError, isIntegrityError, AUTH_STATUS } from './utils/auth.js';
 export { ParamToggles, paramToggleValue } from './components/interface/paramToggles.js';
 export { getReactiveStore, createAnalysisConfig, findMatchingStores, clearAllReactiveStores, generateStoreKey, appSettings, essentialAnalysisOnly, runNonessentialAnalysisOnAllStores, getPreferencesStore, saveDirtyStoresToUserData, getInventoryNoteMaxLength, getInventoryTabList, isMarkedForDeletion } from './utils/reactiveStores.js';
 export { Priority } from './utils/priorityQueue.js';
@@ -29,7 +29,7 @@ export { NavigationRegistry } from './utils/navigationSystem.js';
 export { ModalComponent, modalManager } from './components/interface/modalComponent.js';
 export { ContainerComponent } from './components/interface/containerComponent.js';
 export { PageNoteComponent, PageNoteMenuComponent } from './components/interface/pageNoteComponent.js';
-export { PreferencesMenuComponent } from './components/interface/preferencesComponent.js';
+export { PreferencesMenuComponent, editPreferences } from './components/interface/preferencesComponent.js';
 export { OverlappingShowsModal } from './components/interface/OverlappingShowsModal.js';
 export { LoadingBarComponent } from './components/interface/loadingBarComponent.js';
 export { BannerNotifications, NotificationBubbleOverlay } from './components/interface/bannerNotifications.js';
@@ -67,3 +67,4 @@ export { ScheduleAdvancedFilter } from './components/interface/filterComponents.
 export { ScheduleContent, ScheduleMenuComponent } from './components/content/ScheduleContent.js';
 export { ReportsContent } from './components/content/ReportsContent.js';
 export { NoticesContent } from './components/content/NoticesContent.js';
+export { AdminContent } from './components/content/AdminContent.js';

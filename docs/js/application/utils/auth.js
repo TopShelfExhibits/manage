@@ -2,9 +2,9 @@
 // owns every token and decides when the user is needed; this module mirrors it into authState for
 // the UI and runs the user's actions. See docs/notes/auth-audit-findings.md.
 import { AuthSession, AUTH_STATUS } from '../../data_management/services.js';
-import { isLocalhost } from '../../data_management/utils/helpers.js';
+import { resolveEditAccess } from '../../data_management/utils/helpers.js';
 import { DashboardRegistry } from './DashboardRegistry.js';
-import { reloadErrorStores } from './reactiveStores.js';
+import { reloadErrorStores, getPreferencesStore } from './reactiveStores.js';
 import { restartCacheTimestampPoller } from '../../data_management/utils/caching.js';
 import { networkState, onConnectionChange } from '../../data_management/utils/networkState.js';
 
@@ -40,15 +40,27 @@ onConnectionChange((state, { reconnected }) => {
     if (reconnected) reloadErrorStores();
 });
 
-// TEMPORARY admin check, until a real admin system with permissions replaces it: a hand-kept
-// list of usernames (the part of the email before @), plus the fake test user on localhost so
-// admin-only UI can be tested. Pages use it only to show or hide admin-only buttons.
-const TEMPORARY_ADMINS = ['dschwab'];
+/**
+ * What the signed-in user may edit (resolveEditAccess, helpers.js), from the preference rows as
+ * saved. Nothing until they have loaded (loaded: false). Reactive: pages follow the rows and the
+ * sign-in. The API applies the same rules to every write (MUTATION_AREAS, api.js); this only
+ * decides what the UI offers. Edit gates: editLock.js.
+ * @returns {{admin: boolean, inventory: boolean, packlists: boolean, schedule: boolean, loaded: boolean}}
+ */
+export function editAccess() {
+    const rows = getPreferencesStore().originalData;
+    const loaded = Array.isArray(rows) && rows.length > 0 && !!authState.user?.email;
+    return { ...resolveEditAccess(loaded ? rows : null, loaded ? authState.user.email : null), loaded };
+}
 
-/** TEMPORARY (to be replaced by the admin system): whether the logged-in user is an admin. */
-export function isTemporaryAdmin() {
-    const name = String(authState.user?.email || '').split('@')[0];
-    return !!name && (TEMPORARY_ADMINS.includes(name) || (isLocalhost() && name === 'test'));
+/** Whether the signed-in user may edit an area ('inventory', 'packlists', 'schedule', 'admin') */
+export function canEdit(area) {
+    return !!editAccess()[area];
+}
+
+/** Whether the signed-in user is an admin: edits every area and opens the admin page */
+export function isAdmin() {
+    return editAccess().admin;
 }
 
 // Import modalManager lazily to avoid a circular dependency

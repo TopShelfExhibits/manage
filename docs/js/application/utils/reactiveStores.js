@@ -1329,7 +1329,7 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
         },
         /**
          * Re-applies the most recent autosave backup for this store's key.
-         * Called by sheetLockMixin.claimLock() so that claiming a lock on this
+         * Called by editLockMixin.claimLock() so that claiming a lock on this
          * device also picks up the autosaved work from the previous device.
          * @returns {Promise<boolean>} True if a backup was found and applied, false otherwise.
          */

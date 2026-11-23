@@ -283,6 +283,114 @@ export function resolveInventoryTabList(preferences, id) {
     }
 }
 
+// ─── Edit access ─────────────────────────────────────────────────────────────
+// Who may edit what. Every edit belongs to one area: inventory, packlists, schedule, or admin
+// (settings no page owns, and the admin page). Admins edit every area. Each area has a preference
+// row (Page 'admin', type json) listing the usernames that may edit it, or "*" for everyone; a
+// missing row lets everyone edit, so nothing changes until an admin adds one. The UI (what it
+// offers) and the API (what it accepts) both answer from these rules. They know nothing of where
+// data is stored. See "Edit access" in docs/notes/views-and-renderers-plan.md.
+
+/** The areas a user is given edit access to (admin is AdminUsers) */
+export const EDIT_AREAS = ['inventory', 'packlists', 'schedule'];
+
+/** Preference row ID per area: a JSON list of usernames (the email before @), or ["*"] */
+export const EDIT_ACCESS_PREFERENCES = {
+    admin: 'AdminUsers',
+    inventory: 'EditInventoryUsers',
+    packlists: 'EditPacklistsUsers',
+    schedule: 'EditScheduleUsers'
+};
+
+/** Each area as a sentence names it ("You can't edit pack lists") */
+export const EDIT_AREA_LABELS = { admin: 'admin settings', inventory: 'inventory', packlists: 'pack lists', schedule: 'the schedule' };
+
+// Admins while AdminUsers is missing or empty, so the first admin can't be locked out
+const BOOTSTRAP_ADMINS = ['dschwab'];
+
+const usernameOf = (value) => String(value ?? '').trim().toLowerCase().split('@')[0];
+
+// The usernames a row lists; null when the row is missing (no restriction). An unreadable value
+// lists nobody: admins still edit, and can fix it.
+function listedUsers(preferences, id) {
+    const row = Array.isArray(preferences) ? preferences.find(p => p?.id === id) : null;
+    if (!row) return null;
+    try {
+        const list = JSON.parse(row.value || '[]');
+        return Array.isArray(list) ? list.map(usernameOf).filter(Boolean) : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * What a user may edit, from the preference rows ({ id, value }).
+ * @param {Array<{id: string, value: string}>} preferences
+ * @param {string|null} email - The signed-in user (null: nothing)
+ * @returns {{admin: boolean, inventory: boolean, packlists: boolean, schedule: boolean}}
+ */
+export function resolveEditAccess(preferences, email) {
+    const user = usernameOf(email);
+    const access = { admin: false, inventory: false, packlists: false, schedule: false };
+    if (!user) return access;
+    const admins = listedUsers(preferences, EDIT_ACCESS_PREFERENCES.admin);
+    access.admin = (admins?.length ? admins : BOOTSTRAP_ADMINS).includes(user);
+    for (const area of EDIT_AREAS) {
+        const listed = listedUsers(preferences, EDIT_ACCESS_PREFERENCES[area]);
+        access[area] = access.admin || listed === null || listed.includes('*') || listed.includes(user);
+    }
+    return access;
+}
+
+const AREA_OF_SECTION = { inventory: 'inventory', packlist: 'packlists', schedule: 'schedule' };
+const AREA_OF_TABLE = { INVENTORY: 'inventory', PACK_LISTS: 'packlists', PROD_SCHED: 'schedule' };
+
+/**
+ * The area of a page: a path ('packlist/X?edit=true') or a preference row's Page pattern
+ * ('schedule*', several separated by commas). Pages outside the three sections, and patterns that
+ * span sections or every page ('*'), are admin.
+ * @param {string} page
+ * @returns {'inventory'|'packlists'|'schedule'|'admin'}
+ */
+export function editAreaOfPage(page) {
+    const areas = new Set(String(page ?? '').split(',').map(part =>
+        AREA_OF_SECTION[part.trim().replace(/\*$/, '').split(/[/?]/)[0]] || 'admin'));
+    return areas.size === 1 ? [...areas][0] : 'admin';
+}
+
+/**
+ * The area of a table (spreadsheet) written as a whole: CACHE and anything else is admin.
+ * @param {string} tableId
+ * @returns {'inventory'|'packlists'|'schedule'|'admin'}
+ */
+export function editAreaOfTable(tableId) {
+    return AREA_OF_TABLE[tableId] || 'admin';
+}
+
+/**
+ * The areas a whole-tab save of page-keyed rows touches (preferences, page notes): the page area
+ * of every row added, removed or changed in `fields`.
+ * @param {Array<Object>} before - The rows as stored
+ * @param {Array<Object>} after - The rows to save
+ * @param {{key: string, page: string, fields: string[]}} shape - Row identity, page and compared keys
+ * @returns {string[]}
+ */
+export function editAreasOfRowChanges(before, after, { key, page, fields }) {
+    const text = (row) => JSON.stringify(fields.map(f => row?.[f] ?? ''));
+    const stored = new Map((before || []).map(row => [row?.[key], row]));
+    const areas = new Set();
+    const kept = new Set();
+    for (const row of after || []) {
+        const prev = stored.get(row?.[key]);
+        kept.add(row?.[key]);
+        if (prev && text(prev) === text(row)) continue;
+        areas.add(editAreaOfPage(row?.[page]));
+        if (prev) areas.add(editAreaOfPage(prev[page]));
+    }
+    for (const [id, prev] of stored) if (!kept.has(id)) areas.add(editAreaOfPage(prev?.[page]));
+    return [...areas];
+}
+
 /** Preference row: days ahead the inventory shortage alerts look (missing or 0: alerts off) */
 export const SHORTAGE_ALERT_DAYS_PREFERENCE = 'InventoryShortageAlertDays';
 

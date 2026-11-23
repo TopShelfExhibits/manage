@@ -1,4 +1,4 @@
-import { Requests, html, hamburgerMenuRegistry, PacklistTable, DataView, NavigationRegistry, DashboardToggleComponent, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, ScheduleFilterSelect, invalidateCache, Priority, SEVERITY } from '../../index.js';
+import { Requests, html, hamburgerMenuRegistry, PacklistTable, DataView, NavigationRegistry, DashboardToggleComponent, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, ScheduleFilterSelect, invalidateCache, Priority, SEVERITY, canEdit } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { PacklistItemsSummary } from './PacklistItemsSummary.js';
 import { ScheduleTableComponent } from './ScheduleTable.js';
@@ -31,6 +31,8 @@ export const PacklistMenuComponent = {
         },
         menuItems() {
             const items = [];
+            // Creating and duplicating pack lists edits pack lists
+            if (!canEdit('packlists')) return items;
             
             switch (this.currentSegment) {
                 default:
@@ -794,19 +796,22 @@ export const PacklistContent = {
             if (row._unsaved) {
                 cards.push({ message: 'Save', class: 'green', action: () => this.savePacklist(row.title) });
             }
+            // Linking a pack list to a show edits the schedule's references (addNameOverride): the
+            // cards still say what's missing to users who may not
             if (this.isUnattached(row)) {
+                const fix = (run) => canEdit('schedule') ? run : null;
                 const attachment = row.scheduleAttachment;
                 const suggestedMatch = attachment.suggestedMatch;
                 const clientIssue = attachment.clientIssue;
                 const showIssue = attachment.showIssue;
                 if (suggestedMatch) {
-                    cards.push({ message: 'Link to schedule', class: 'gray', action: () => this.openLinkToScheduleModal(row.title) });
-                    cards.push({ message: `Link: ${suggestedMatch}`, severity: SEVERITY.critical, action: () => this.openSuggestedMatchModal(row.title, suggestedMatch) });
+                    cards.push({ message: 'Link to schedule', class: 'gray', action: fix(() => this.openLinkToScheduleModal(row.title)) });
+                    cards.push({ message: `Link: ${suggestedMatch}`, severity: SEVERITY.critical, action: fix(() => this.openSuggestedMatchModal(row.title, suggestedMatch)) });
                 } else if (clientIssue || showIssue) {
-                    if (clientIssue) cards.push({ message: '⚠ Client missing', severity: SEVERITY.critical, action: () => this.openPacklistIndexResolutionModal(row.title, 'client', clientIssue.rawValue) });
-                    if (showIssue) cards.push({ message: '⚠ Show missing', severity: SEVERITY.critical, action: () => this.openPacklistIndexResolutionModal(row.title, 'show', showIssue.rawValue) });
+                    if (clientIssue) cards.push({ message: '⚠ Client missing', severity: SEVERITY.critical, action: fix(() => this.openPacklistIndexResolutionModal(row.title, 'client', clientIssue.rawValue)) });
+                    if (showIssue) cards.push({ message: '⚠ Show missing', severity: SEVERITY.critical, action: fix(() => this.openPacklistIndexResolutionModal(row.title, 'show', showIssue.rawValue)) });
                 } else {
-                    cards.push({ message: 'Link to schedule', severity: SEVERITY.critical, action: () => this.openLinkToScheduleModal(row.title) });
+                    cards.push({ message: 'Link to schedule', severity: SEVERITY.critical, action: fix(() => this.openLinkToScheduleModal(row.title)) });
                 }
             }
             return cards;

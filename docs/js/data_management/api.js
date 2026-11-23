@@ -1,5 +1,5 @@
-import { wrapMethods, normalizeHeaderName, Database, InventoryUtils, PackListUtils, ProductionUtils, ApplicationUtils, EditHistoryUtils, InstantWriteUtils, ARCHIVE_TAB_NAME, ARCHIVE_HEADERS, offsetToISO, resolveShortageAlertDays, shortageAlertDateFilters, PREFERENCES_MAPPING, INVENTORY_TAB_PREFERENCES, sanitizeTabName, mapWithConcurrency, ProgressBus, getRandomLoadingQuote, DEFAULT_INVENTORY_MAPPING, ProposalUtils, DropboxUtils, PROPOSALS_TAB_NAME, PROPOSAL_MAPPING, resolveInventoryNoteMaxLength, primaryThumbnailValue, SEVERITY, remainingSeverity, resolveProjectionSettings, monthOf, addMonths, monthRange, projectInventory, itemShortages, resolveWorkSettings, projectWork } from './index.js';
-import { AuthSession } from './services.js';
+import { wrapMethods, normalizeHeaderName, Database, InventoryUtils, PackListUtils, ProductionUtils, ApplicationUtils, EditHistoryUtils, InstantWriteUtils, ARCHIVE_TAB_NAME, ARCHIVE_HEADERS, offsetToISO, resolveShortageAlertDays, shortageAlertDateFilters, PREFERENCES_MAPPING, INVENTORY_TAB_PREFERENCES, sanitizeTabName, mapWithConcurrency, ProgressBus, getRandomLoadingQuote, DEFAULT_INVENTORY_MAPPING, ProposalUtils, DropboxUtils, PROPOSALS_TAB_NAME, PROPOSAL_MAPPING, resolveInventoryNoteMaxLength, primaryThumbnailValue, SEVERITY, remainingSeverity, resolveProjectionSettings, monthOf, addMonths, monthRange, projectInventory, itemShortages, resolveWorkSettings, projectWork, resolveEditAccess, editAreaOfTable, editAreasOfRowChanges, EDIT_AREA_LABELS } from './index.js';
+import { AuthSession, isNetworkError, isAuthError } from './services.js';
 import { instantWriteEntry, identityText, parseColoredName } from './utils/instant-write-config.js';
 import { columnTypesEntry } from './utils/column-types.js';
 
@@ -28,20 +28,11 @@ async function relayProgress(from, to, run) {
 
 /**
  * CACHING ARCHITECTURE NOTES:
- * 
+ *
  * This API layer uses automatic caching via wrapMethods() decorator. Most methods are cached,
- * but MUTATION methods are intentionally excluded from caching.
- * 
- * MUTATION METHODS (excluded from caching):
- * - saveData
- * - createNewTab
- * - showTabs
- * - hideTabs
- * - saveInventoryTabData
- * - savePackList
- * - storeUserData
- * - uploadItemImage
- * 
+ * but MUTATION methods (MUTATION_AREAS, at the bottom) are intentionally excluded from caching,
+ * and each names the edit area it writes.
+ *
  * CRITICAL: Mutation methods must NOT:
  * 1. Accept 'deps' as first parameter
  * 2. Use deps.call() to invoke sub-functions
@@ -2071,47 +2062,99 @@ async function _updateProposalEntries(transform) {
     return await Database.setData('CACHE', PROPOSALS_TAB_NAME, ProposalUtils.toRows(updated), PROPOSAL_MAPPING);
 }
 
+// ── Edit access ───────────────────────────────────────────────────────────────
+
+// The keys a preference or page note save compares to find the rows it changes
+const PREFERENCE_ROWS = { key: 'id', page: 'page', fields: ['id', 'name', 'description', 'page', 'type', 'value'] };
+const NOTE_ROWS = { key: 'Path', page: 'Path', fields: ['Path', 'Note', 'Color', 'Size'] };
+
 /**
- * Wrap the API class with automatic caching and dependency tracking.
- * 
- * MUTATION METHODS ARE EXCLUDED from wrapping to prevent circular dependencies:
- * - saveData: Triggers cache invalidation via Database.setData()
- * - createNewTab: Modifies sheet structure via Database.createTab()
- * - showTabs: Modifies sheet visibility via Database.showTabs()
- * - hideTabs: Modifies sheet visibility via Database.hideTabs()
- * - saveInventoryTabData: Triggers cache invalidation via InventoryUtils.saveInventoryTabData()
- * - savePackList: Triggers cache invalidation via PackListUtils.savePackList()
- * - storeUserData: Triggers cache invalidation via ApplicationUtils.storeUserData()
- * - lockSheet: Triggers cache invalidation via ApplicationUtils.lockSheet()
- * - unlockSheet: Triggers cache invalidation via ApplicationUtils.unlockSheet()
- * - forceUnlockSheet: Triggers cache invalidation via ApplicationUtils.forceUnlockSheet()
- * 
- * These mutation methods are passed through without modification, preserving their original
- * signatures (no deps parameter) and allowing them to trigger invalidation independently.
+ * Every mutation (and the few uncached reads), with the edit area it writes (resolveEditAccess):
+ * an area, a function of the call's arguments that gives the area or areas, or null for what any
+ * signed-in user does (a session's bookkeeping, locks, reads). A mutation runs only when the
+ * signed-in user may edit its areas, so the rules hold whatever UI calls it. A new mutation is
+ * added here with its area.
+ */
+const MUTATION_AREAS = {
+    saveData: editAreaOfTable,
+    createNewTab: editAreaOfTable,
+    showTabs: editAreaOfTable,
+    hideTabs: editAreaOfTable,
+    saveInventoryTabData: 'inventory',
+    savePendingChangeEntry: 'inventory',
+    uploadItemImage: 'inventory',
+    saveInventoryProposalTable: 'inventory',
+    markInventoryProposalCommitted: 'inventory',
+    setInventoryProposalArchived: 'inventory',
+    savePackList: 'packlists',
+    // Show references and links: the names the schedule is matched by, pack list links, transships
+    ensureScheduleReferenceRows: 'schedule',
+    addScheduleReferenceName: 'schedule',
+    appendScheduleReferenceAbbreviation: 'schedule',
+    addCustomScheduleReferenceEntry: 'schedule',
+    addNameOverride: 'schedule',
+    setTransshipLink: 'schedule',
+    removeTransshipLink: 'schedule',
+    saveShowNote: 'schedule',
+    writeCellsVerified: editAreaOfTable,
+    // Removing someone's lock is part of editing what it locks
+    forceUnlockSheet: editAreaOfTable,
+    // Whole-tab saves of page-keyed rows: each changed row's page decides
+    savePreferences: async (rows) => editAreasOfRowChanges(await Requests.getPreferences(), rows, PREFERENCE_ROWS),
+    savePageNotes: async (rows) => editAreasOfRowChanges(await Requests.getPageNotes(), rows, NOTE_ROWS),
+    storeUserData: null,
+    lockSheet: null,
+    unlockSheet: null,
+    checkAndApplyPendingChanges: null, // Applies changes an editor scheduled, when they come due
+    getDriveFileBlob: null, // Uncached read: callers own the Blob
+    getDropboxFileUrl: null, // Uncached read: links expire
+    prefetchShowFolders: null // Only starts reads
+};
+
+/**
+ * Refuse a write the signed-in user may not make (code NOT_PERMITTED, status 403: classifyError
+ * 'permission'). Signed out, or when the rules can't be read for want of an answer or a sign-in,
+ * the write goes on and meets the same failure itself, so it is handled as before (an outage, a
+ * renewal): the check never turns those into a refusal.
+ * @param {function(): (string|string[]|Promise<string|string[]>)} areasOf - The areas written
+ */
+async function assertCanEdit(areasOf) {
+    const email = signedInEmail();
+    if (!email) return;
+    let areas, access;
+    try {
+        areas = await areasOf();
+        access = resolveEditAccess(await Requests.getPreferences(), email);
+    } catch (error) {
+        if (isNetworkError(error) || isAuthError(error)) return;
+        throw error;
+    }
+    const denied = [areas].flat().filter(area => area && !access[area]);
+    if (!denied.length) return;
+    const error = new Error(`You don't have edit access to ${denied.map(area => EDIT_AREA_LABELS[area]).join(' or ')}. An admin can give it on the admin page.`);
+    error.code = 'NOT_PERMITTED';
+    error.status = 403;
+    throw error;
+}
+
+for (const [name, area] of Object.entries(MUTATION_AREAS)) {
+    if (!area) continue;
+    const write = Requests_uncached[name];
+    Requests_uncached[name] = async function (...args) {
+        await assertCanEdit(() => typeof area === 'function' ? area(...args) : area);
+        return write.apply(this, args);
+    };
+}
+
+/**
+ * Wrap the API class with automatic caching and dependency tracking. Mutations (MUTATION_AREAS)
+ * pass through uncached, with no deps parameter: they invalidate through Database, and caching
+ * them would break the invalidation cascade.
  */
 export const Requests = wrapMethods(
-    Requests_uncached, 
-    'api', 
-    [
-        'saveData', 'createNewTab', 'showTabs', 'hideTabs',
-        'saveInventoryTabData', 'savePackList', 'storeUserData', 'uploadItemImage',
-        'lockSheet', 'unlockSheet', 'forceUnlockSheet',
-        'checkAndApplyPendingChanges', 'savePendingChangeEntry',
-        'ensureScheduleReferenceRows',
-        'addScheduleReferenceName', 'appendScheduleReferenceAbbreviation',
-        'addCustomScheduleReferenceEntry',
-        'addNameOverride',
-        'setTransshipLink',
-        'removeTransshipLink',
-        'savePageNotes',
-        'savePreferences',
-        'saveInventoryProposalTable', 'markInventoryProposalCommitted', 'setInventoryProposalArchived',
-        'getDriveFileBlob', // Uncached read: callers own the Blob
-        'getDropboxFileUrl', // Uncached read: links expire
-        'prefetchShowFolders', // Only starts reads
-        'writeCellsVerified',
-        'saveShowNote'
-    ], // Mutation methods (and fresh reads that must not be cached)
+    Requests_uncached,
+    'api',
+    Object.keys(MUTATION_AREAS), // Mutation methods (and fresh reads that must not be cached)
     ['computeIdentifier'], // Infinite cache methods
     {}, // No custom cache durations needed - lock methods delegate to ApplicationUtils caching
     ['getInventoryShortageAlerts', 'getItemThumbnails', 'getInventoryProjection', 'getInventoryProjectionBasis', 'getInventoryProjectionMonths', 'getExpectedWork'] // Persisted methods (CACHE/Analytics)

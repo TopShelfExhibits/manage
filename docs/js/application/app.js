@@ -4,7 +4,7 @@ import { ModalComponent, modalManager } from './index.js';
 import { PrimaryNavComponent } from './index.js';
 import { Auth, authState, AUTH_STATUS } from './index.js';
 import { NavigationRegistry } from './index.js';
-import { PacklistContent, InventoryContent, ScheduleContent, ReportsContent, NoticesContent } from './index.js';
+import { PacklistContent, InventoryContent, ScheduleContent, ReportsContent, NoticesContent, AdminContent } from './index.js';
 import { DashboardCell, DashboardArrangeLayer, observeDashboardGrid, stopObservingDashboardGrid, measureDashboardGrid, noticesOnDashboard, NOTICES_PATH, gridAreaStyle, dashboardGridStyle, DASHBOARD_CELLS, cleanPath } from './index.js';
 import { hamburgerMenuRegistry } from './index.js';
 import { undoRegistry } from './index.js';
@@ -35,6 +35,7 @@ const App = {
         'schedule-content': ScheduleContent,
         'reports-content': ReportsContent,
         'notices-content': NoticesContent,
+        'admin-content': AdminContent,
         BannerNotifications,
         NotificationBubbleOverlay,
         DashboardCell,
@@ -55,7 +56,6 @@ const App = {
             // Opened on a page's address: true until the app has signed in and opened that page
             startingOnPage: addressNamesPage(),
             isMenuOpen: false,
-            navigationItems: NavigationRegistry.primaryNavigation,
             currentPath: 'dashboard',
             modals: [],
             currentYear: new Date().getFullYear(),
@@ -68,6 +68,10 @@ const App = {
         };
     },
     computed: {
+        // The primary navigation (the admin section shows for admins only)
+        navigationItems() {
+            return NavigationRegistry.primaryNavigation;
+        },
         // Derive current page from currentPath (strip query params first)
         currentPage() {
             const cleanPath = this.currentPath.split('?')[0];
@@ -575,6 +579,12 @@ const App = {
                                 :container-path="container.containerPath"
                                 :navigate-to-path="(path, params) => navigateToPath(path, params)">
                             </reports-content>
+
+                            <!-- Admin (admins only: the page says so to anyone else) -->
+                            <admin-content
+                                v-else-if="container.type === 'admin' || container.containerPath?.startsWith('admin')"
+                                :container-path="container.containerPath">
+                            </admin-content>
 
                             <!-- Notices (the app banners as a page; the dashboard's notices card) -->
                             <notices-content v-else-if="container.type === 'notices'"></notices-content>

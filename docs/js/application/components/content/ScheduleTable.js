@@ -1,4 +1,4 @@
-import { html, Requests, parseDate, toUSDateString, parseBoothSquareFeet, DataView, getReactiveStore, createAnalysisConfig, invalidateCache, Priority, runNonessentialAnalysisOnAllStores, SEVERITY } from '../../index.js';
+import { html, Requests, parseDate, toUSDateString, parseBoothSquareFeet, DataView, getReactiveStore, createAnalysisConfig, invalidateCache, Priority, runNonessentialAnalysisOnAllStores, SEVERITY, canEdit } from '../../index.js';
 import { IndexResolutionComponent } from '../interface/IndexResolutionModal.js';
 import { TransshipmentModal } from '../interface/ScheduleModals.js';
 import { ShowOutputFiles } from './ShowOutputFiles.js';
@@ -252,7 +252,8 @@ export const ScheduleTableComponent = {
         Requests.prefetchShowFolders();
     },
     methods: {
-        recreateStore() {
+        canEdit,
+recreateStore() {
             // If no filter is provided, don't create a store (show empty table)
             if (this.filter === null) {
                 this.scheduleTableStore = null;
@@ -430,12 +431,14 @@ export const ScheduleTableComponent = {
                     class: 'white',
                     action: () => this.handlePacklistClick(packlistInfo)
                 }];
-            } else {
+            } else if (canEdit('packlists')) {
                 return [{
                     message: 'Create Packlist',
                     disabled: false,
                     action: () => this.handleCreatePacklist(packlistInfo.identifier, row)
                 }];
+            } else {
+                return [{ message: 'No Packlist', disabled: true }];
             }
         },
         getIndexIssueCards(row, columnKey) {
@@ -443,10 +446,12 @@ export const ScheduleTableComponent = {
                 return [];
             }
 
+            // Fixing a name edits the schedule's references
+            const fixable = canEdit('schedule');
             if (columnKey === 'Client' && row.AppData.clientIndexIssue) {
                 return [{
                     ...row.AppData.clientIndexIssue,
-                    action: row.AppData.clientIndexIssue.clickable
+                    action: row.AppData.clientIndexIssue.clickable && fixable
                         ? () => this.handleIndexIssueClick(row, row.AppData.clientIndexIssue)
                         : null
                 }];
@@ -455,7 +460,7 @@ export const ScheduleTableComponent = {
             if (columnKey === 'Show' && row.AppData.showIndexIssue) {
                 return [{
                     ...row.AppData.showIndexIssue,
-                    action: row.AppData.showIndexIssue.clickable
+                    action: row.AppData.showIndexIssue.clickable && fixable
                         ? () => this.handleIndexIssueClick(row, row.AppData.showIndexIssue)
                         : null
                 }];
@@ -622,21 +627,21 @@ export const ScheduleTableComponent = {
                 <slot name="header-area" :has-index-issues="hasIndexIssues"></slot>
             </template>
             <template #row-details="{ row }">
-                <div class="button-bar" style="margin-top: var(--padding-sm)">
+                <div v-if="canEdit('schedule') || row.AppData?.transshipSource" class="button-bar" style="margin-top: var(--padding-sm)">
                     <template v-if="row.AppData?.transshipSource">
                         <div class="card gray" style="white-space:nowrap">ships from: {{ row.AppData.transshipSource }}</div>
-                        <button @click="removeTransship(row)" class="red button-symbol" title="Remove ships-from link"><span class="material-symbols-outlined">close</span></button>
+                        <button v-if="canEdit('schedule')" @click="removeTransship(row)" class="red button-symbol" title="Remove ships-from link"><span class="material-symbols-outlined">close</span></button>
                     </template>
-                    <button @click="openTransshipModal(row, 'from')" class="white small">
+                    <button v-if="canEdit('schedule')" @click="openTransshipModal(row, 'from')" class="white small">
                         {{ row.AppData?.transshipSource ? 'Change From' : 'Set Transship From' }}
                     </button>
                 </div>
-                <div class="button-bar" style="margin-top: var(--padding-sm)">
+                <div v-if="canEdit('schedule') || row.AppData?.transshipDestination" class="button-bar" style="margin-top: var(--padding-sm)">
                     <template v-if="row.AppData?.transshipDestination">
                         <div class="card gray" style="white-space:nowrap">ships to: {{ row.AppData.transshipDestination }}</div>
-                        <button @click="removeTransshipTo(row)" class="red button-symbol" title="Remove ships-to link"><span class="material-symbols-outlined">close</span></button>
+                        <button v-if="canEdit('schedule')" @click="removeTransshipTo(row)" class="red button-symbol" title="Remove ships-to link"><span class="material-symbols-outlined">close</span></button>
                     </template>
-                    <button @click="openTransshipModal(row, 'to')" class="white small">
+                    <button v-if="canEdit('schedule')" @click="openTransshipModal(row, 'to')" class="white small">
                         {{ row.AppData?.transshipDestination ? 'Change To' : 'Set Transship To' }}
                     </button>
                 </div>

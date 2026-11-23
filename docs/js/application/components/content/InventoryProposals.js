@@ -1,5 +1,5 @@
-import { html, DataView, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, parseDate, todayISOString, getInventoryNoteMaxLength, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion } from '../../index.js';
-import { sheetLockMixin } from '../../utils/sheetLockMixin.js';
+import { html, DataView, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, parseDate, todayISOString, getInventoryNoteMaxLength, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, canEdit } from '../../index.js';
+import { editLockMixin } from '../../utils/editLock.js';
 import { getProposalsStore, reloadProposals, proposalPath, proposalTableStore, commitInventoryProposal, PROPOSALS_ROUTE, PROPOSALS_PATH, setProposalArchived, createProposal, splitProposal, mergeIntoProposal, saveProposalEdits, proposalStoreModified, hasProposalBackup } from '../../utils/inventoryProposals.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 import { InventorySaveModal } from './InventoryTable.js';
@@ -194,7 +194,7 @@ const COMMITTED_COLUMNS = PROPOSAL_TABLE_VIEWS.views[0].columns.filter(key => ke
  * Editable with the standard lock and Save/Discard; Commit applies it to inventory.
  */
 export const InventoryProposalTable = {
-    mixins: [sheetLockMixin],
+    mixins: [editLockMixin],
     components: { DataView, RowDeletionButton },
     inject: ['appContext', '$modal', '$notify'],
     props: {
@@ -206,6 +206,8 @@ export const InventoryProposalTable = {
         return {
             proposalsStore: getProposalsStore(),
             tableStore: null,
+            editArea: 'inventory',
+            editSubject: 'proposal',
             lockNamespace: PROPOSAL_LOCK_NAMESPACE,
             projectionDate: todayISOString(),
             todayISO: todayISOString(),
@@ -231,7 +233,7 @@ export const InventoryProposalTable = {
         notFound() {
             return !this.proposal && !this.proposalsStore.isLoading && !this.proposalsStore.initialLoad;
         },
-        // sheetLockMixin contract
+        // editLockMixin contract
         lockKey() {
             return this.proposalName;
         },
@@ -241,11 +243,9 @@ export const InventoryProposalTable = {
         isDirty() {
             return this.tableStore?.isModified || false;
         },
-        editMode() {
-            return !this.isCommitted;
-        },
-        allowEdit() {
-            return !this.isCommitted && !this.lockedByOther && this.lockCheckComplete;
+        // Committed proposals are read-only
+        editBlocked() {
+            return this.isCommitted;
         },
         editModeName() {
             return this.allowEdit ? 'batch' : 'none';
@@ -266,15 +266,7 @@ export const InventoryProposalTable = {
         },
         banners() {
             return [
-                {
-                    key: 'lock',
-                    message: this.lockedBySelf
-                        ? 'You have this proposal open for editing on another device.'
-                        : `Locked for edit by: ${this.lockOwnerDisplay}`,
-                    visible: this.lockedByOther,
-                    dismissible: false,
-                    action: this.lockedBySelf ? { label: 'Claim this device', fn: () => this.claimLock() } : null
-                },
+                this.editBanner,
                 {
                     key: 'conflict',
                     severity: SEVERITY.critical,
@@ -297,7 +289,7 @@ export const InventoryProposalTable = {
             ];
         },
         canCommit() {
-            return !!this.proposal && !this.isCommitted && !this.isDirty && !this.lockedByOther
+            return !!this.proposal && this.allowEdit && !this.isDirty
                 && !this.committing && this.tableData.length > 0;
         }
     },
@@ -309,9 +301,6 @@ export const InventoryProposalTable = {
                 this.checkLockStatus();
             },
             immediate: true
-        },
-        isDirty(value) {
-            this.handleLockState(value);
         },
         banners: {
             handler(banners) {
@@ -442,6 +431,7 @@ export const InventoryProposalTable = {
                     </div>
                     <input type="date" v-model="projectionDate" :min="todayISO" />
                     <button
+                        v-if="editPermitted"
                         class="purple"
                         :disabled="!canCommit"
                         :title="isDirty ? 'Save or discard your edits before committing' : 'Apply this proposal to inventory'"
@@ -629,6 +619,7 @@ export const ProposalMenuComponent = {
         }
     },
     methods: {
+        canEdit,
         // Close the menu and open an action's modal (the menu's own instance goes with it)
         openModal(component, props, title) {
             this.$emit('close-modal');
@@ -713,7 +704,7 @@ export const ProposalMenuComponent = {
         }
     },
     template: html`
-        <ul v-if="proposal">
+        <ul v-if="proposal && canEdit('inventory')">
             <li>
                 <button :disabled="!ready" title="Make a new proposal with this one's saved items" @click="openDuplicate">Duplicate Proposal</button>
             </li>

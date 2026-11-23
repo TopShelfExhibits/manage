@@ -309,7 +309,7 @@ Production Schedule rows (no history column) match by content.
 6. **Rollout switch:** ~~a setting in Preferences, or a code constant?~~ A code constant
    (`EARLY_CUTOFF`; answered 2026-11-18): a deploy takes about a minute, so a revert is the
    rollback.
-7. **Lock listener:** sheetLockMixin re-checks locks on `api:getSheetLock` events. Under 3b it
+7. **Lock listener:** editLockMixin re-checks locks on `api:getSheetLock` events. Under 3b it
    would hear only real changes. Please confirm nothing relies on the event firing for an
    unchanged lock.
 8. **Server shape:** should change events for a future server carry only the key (client

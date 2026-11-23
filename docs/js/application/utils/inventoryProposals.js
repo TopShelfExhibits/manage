@@ -1,4 +1,4 @@
-import { acquireSheetLock } from './sheetLockMixin.js';
+import { acquireSheetLock } from './editLock.js';
 import { Requests, authState, getReactiveStore, getInventoryNoteMaxLength, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, NavigationRegistry, todayISOString, isMarkedForDeletion, findMatchingStores, generateStoreKey } from '../index.js';
 
 /**

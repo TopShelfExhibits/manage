@@ -66,9 +66,10 @@ import { networkState, CONNECTION, trackRequest, checkConnection, onConnectionCh
 import { SEVERITY, remainingSeverity } from '../data_management/utils/severity.js';
 import { severityColor, statusColor } from '../application/utils/severity.js';
 import { getAutoColorClass } from '../application/utils/autoColor.js';
-import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, isTemporaryAdmin, undoRegistry } from '../application/index.js';
+import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry } from '../application/index.js';
 import { calculateStoreDiff, applyDiffToData, saveDirtyStoresToUserData, createReactiveStore } from '../application/utils/reactiveStores.js';
-import { sheetLockMixin } from '../application/utils/sheetLockMixin.js';
+import { editLockMixin } from '../application/utils/editLock.js';
+import { resolveEditAccess, editAreaOfPage, editAreaOfTable, editAreasOfRowChanges } from '../data_management/utils/helpers.js';
 import { notificationBus } from '../application/utils/notificationBus.js';
 import { findScope, carriesSearch, withoutSearch } from '../application/utils/findScopes.js';
 import { normalizeLayout, freeCells, freeGroupSlots, isFull, firstFreeSlot, planMove, planResize, planSlotDrop, planSlotResize, resizeRect, transpose, clampRect, classesForSize, sizeFromClasses } from '../application/utils/dashboardLayout.js';
@@ -387,7 +388,7 @@ test('CONNECTION', 'a save with no answer keeps its edits; reconnecting clears t
     const row = store.data.find(r => r.itemNumber === 'SHLF-001');
     try {
         row.notes = 'offline edit';
-        FakeGoogleSheetsService.network.down = true;
+        _dropConnection();
         const saved = await _asUser(() => store.save('Saving...'));
         assertEqual([saved, String(store.error).startsWith("Can't reach Google, so nothing was saved"), store.isModified, row.notes], [false, true, true, 'offline edit'], 'not saved, edits kept');
         await _restoreConnection();
@@ -561,14 +562,14 @@ test('DATA INTEGRITY', 'a blocked change while taking a lock keeps the edit, nev
     const page = {
         lockNamespace: 'INTEGRITY_TEST', lockKey: 'C', isLocked: false, _lockRequest: null,
         setLockState() {}, _retryLockWhenConnected() { retried = true; }, $modal: { alert() {} },
-        acquireLockForEdit: sheetLockMixin.methods.acquireLockForEdit,
-        _requestLock: sheetLockMixin.methods._requestLock
+        acquireLockForEdit: editLockMixin.methods.acquireLockForEdit,
+        _requestLock: editLockMixin.methods._requestLock
     };
     // A bug in the lock write: it changes the cached grid
     FakeGoogleSheetsService.faults = { beforeWrite: () => { grid.lockKeys.push('stray'); } };
     let stands;
     try {
-        stands = await _asUser(() => sheetLockMixin.methods.editWithLock.call(page, () => {}, () => { reverted = true; }));
+        stands = await _asUser(() => editLockMixin.methods.editWithLock.call(page, () => {}, () => { reverted = true; }));
     } finally {
         FakeGoogleSheetsService.faults = null;
     }
@@ -3979,18 +3980,6 @@ test('URL TOGGLES', 'updateContainerParams writes only the changed parameters', 
         [['inventory/furniture', { searchTerm: 'chair', pending: false }], ['inventory/furniture', { searchTerm: 'chair' }]], 'set, then removed');
 });
 
-// TEMPORARY admin check (until an admin system with permissions replaces it): a hand-kept list,
-// plus the fake test user on localhost
-test('URL TOGGLES', 'isTemporaryAdmin: the listed users, and the test user on localhost', async () => {
-    const previous = authState.user;
-    try {
-        const as = (email) => { authState.user = email ? { email } : null; return isTemporaryAdmin(); };
-        assertEqual([as('dschwab@topshelfexhibits.com'), as('test@example.com'), as('sam@example.com'), as(null)], [true, true, false, false], 'admins');
-    } finally {
-        authState.user = previous;
-    }
-});
-
 // ── Group: Severity ───────────────────────────────────────────────────────────
 // Alerts, banners and status cards carry a severity (data_management/utils/severity.js); the UI
 // gives each one colour (application/utils/severity.js). Expected colours are SEVERITY_COLORS.
@@ -4112,7 +4101,7 @@ test('TAB READS', 'getAllInventoryData reads every inventory tab in one request'
 });
 
 // ── Group 35: Preferences ─────────────────────────────────────────────────────
-// FakeGoogle CACHE/Preferences has 19 rows, among them:
+// FakeGoogle CACHE/Preferences has 40 rows, among them:
 //   4 schedule* integer prefs (offsets 14, 14, 7, 7)
 //   3 inventory* json tab lists (InventorySuppressCategoryAnalysis, InventoryCustomItemNumbers,
 //     InventoryDescriptionOnly), the only source of those settings
@@ -4124,7 +4113,7 @@ test('PREFERENCES', 'getPreferences returns an array', async () => {
 
 test('PREFERENCES', 'getPreferences returns every fixture row', async () => {
     const result = await Requests.getPreferences();
-    assertEqual(result.length, 36, 'getPreferences row count');
+    assertEqual(result.length, 40, 'getPreferences row count');
 });
 
 test('PREFERENCES', 'all rows have required fields', async () => {
@@ -4160,6 +4149,111 @@ test('PREFERENCES', 'schedule prefs have page "schedule*"', async () => {
     for (const p of schedulePrefs) {
         if (p.page !== 'schedule*') throw new Error(`expected page "schedule*" for ${p.id}, got "${p.page}"`);
     }
+});
+
+// ── Group 35b: Edit access ────────────────────────────────────────────────────
+// Who may edit what (helpers.js resolveEditAccess): an area's preference row lists its editors,
+// a missing row lets everyone edit, admins edit everything. The UI offers edits by it (auth.js
+// canEdit, editLock.js) and the API refuses writes by it (api.js MUTATION_AREAS).
+// Fixture: AdminUsers ["dschwab", "test"], the three editor rows ["*"]: the test user is an admin.
+// _withEditAccess sets rows straight in the fixture (as another admin's save would) and restores them.
+
+async function _withEditAccess(values, fn) {
+    const snapshot = FakeGoogleSheetsService.mockData.CACHE.Preferences.map(row => row.slice());
+    const refresh = () => invalidateCache([{ namespace: 'database', methodName: 'getData', args: ['CACHE', 'Preferences'] }], true);
+    for (const row of FakeGoogleSheetsService.mockData.CACHE.Preferences) {
+        if (Object.hasOwn(values, row[0])) row[5] = values[row[0]];   // Value column
+    }
+    refresh();
+    try {
+        return await fn();
+    } finally {
+        FakeGoogleSheetsService.mockData.CACHE.Preferences = snapshot;
+        refresh();
+    }
+}
+
+async function _refusal(write) {
+    try { await write(); } catch (error) { return { code: error.code, kind: classifyError(error), message: error.message }; }
+    return null;
+}
+
+test('EDIT ACCESS', 'missing rows let everyone edit; the default admin is admin until AdminUsers lists someone', async () => {
+    assertEqual(resolveEditAccess([], 'sam@example.com'), { admin: false, inventory: true, packlists: true, schedule: true }, 'no rows');
+    assertEqual([resolveEditAccess([], 'dschwab@topshelfexhibits.com').admin, resolveEditAccess([{ id: 'AdminUsers', value: '[]' }], 'dschwab@x.com').admin], [true, true], 'default admin');
+    assertEqual(resolveEditAccess([], null), { admin: false, inventory: false, packlists: false, schedule: false }, 'signed out');
+});
+
+test('EDIT ACCESS', 'listed users (any case, email or username), "*", empty and unreadable lists; admins edit every area', async () => {
+    const rows = [
+        { id: 'AdminUsers', value: '["boss"]' },
+        { id: 'EditInventoryUsers', value: '["Sam@Example.com", "lee"]' },
+        { id: 'EditPacklistsUsers', value: '["*"]' },
+        { id: 'EditScheduleUsers', value: '[]' }
+    ];
+    assertEqual(resolveEditAccess(rows, 'sam@example.com'), { admin: false, inventory: true, packlists: true, schedule: false }, 'sam');
+    assertEqual(resolveEditAccess(rows, 'BOSS@example.com'), { admin: true, inventory: true, packlists: true, schedule: true }, 'admin');
+    assertEqual(resolveEditAccess(rows, 'dschwab@x.com'), { admin: false, inventory: false, packlists: true, schedule: false }, 'default admin replaced');
+    const unreadable = rows.map(row => row.id === 'EditInventoryUsers' ? { ...row, value: 'sam' } : row);
+    assertEqual(resolveEditAccess(unreadable, 'sam@example.com').inventory, false, 'unreadable: admins only');
+});
+
+test('EDIT ACCESS', 'pages, preference Page patterns and tables map to areas; anything else is admin', async () => {
+    const pages = ['inventory/furniture', 'packlist/ATSC 2025 NAB?edit=true', 'schedule*', 'schedule/design-queue*', 'inventory*, inventory/proposals',
+        'reports/expected-work', 'reports/inventory-projection, reports/expected-work', 'inventory*, schedule*', '*', 'dashboard', 'admin', ''];
+    assertEqual(pages.map(editAreaOfPage), ['inventory', 'packlists', 'schedule', 'schedule', 'inventory', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin'], 'pages');
+    assertEqual(['INVENTORY', 'PACK_LISTS', 'PROD_SCHED', 'CACHE'].map(editAreaOfTable), ['inventory', 'packlists', 'schedule', 'admin'], 'tables');
+});
+
+test('EDIT ACCESS', 'a whole-tab save touches the areas of the rows it adds, removes or changes', async () => {
+    const shape = { key: 'id', page: 'page', fields: ['id', 'page', 'value'] };
+    const before = [{ id: 'A', page: 'inventory*', value: '1' }, { id: 'B', page: 'schedule*', value: '2' }, { id: 'C', page: 'reports/x', value: '3' }];
+    const after = [{ id: 'A', page: 'inventory*', value: '9' }, { id: 'B', page: 'schedule*', value: '2', edithistory: 'x' }, { id: 'D', page: 'packlist*', value: '4' }];
+    assertEqual(editAreasOfRowChanges(before, after, shape).sort(), ['admin', 'inventory', 'packlists'], 'changed A, added D, removed C');
+    assertEqual(editAreasOfRowChanges(before, before.map(row => ({ ...row })), shape), [], 'unchanged');
+    assertEqual(editAreasOfRowChanges(before, [{ id: 'A', page: 'schedule*', value: '1' }, before[1], before[2]], shape).sort(), ['inventory', 'schedule'], 'moved to another page: both areas');
+});
+
+test('EDIT ACCESS', 'the UI may edit nothing until the preferences load; the fixture test user is an admin', async () => {
+    const store = getPreferencesStore();
+    await store.load('Loading...');
+    const loaded = await _asUser(() => [editAccess(), canEdit('packlists'), isAdmin()]);
+    const signedOut = (() => { const previous = authState.user; authState.user = null; try { return editAccess(); } finally { authState.user = previous; } })();
+    assertEqual([loaded, signedOut.loaded, signedOut.inventory], [[{ admin: true, inventory: true, packlists: true, schedule: true, loaded: true }, true, true], false, false], 'admin; nothing signed out');
+});
+
+test('EDIT ACCESS', 'a locked page edits with edit access, its lock checked and free, and no reason of its own', async () => {
+    const allow = (state) => editLockMixin.computed.allowEdit.call({ editPermitted: true, lockCheckComplete: true, lockedByOther: false, editBlocked: false, ...state });
+    assertEqual([allow({}), allow({ editPermitted: false }), allow({ lockCheckComplete: false }), allow({ lockedByOther: true }), allow({ editBlocked: true })],
+        [true, false, false, false, false], 'allowEdit');
+});
+
+test('EDIT ACCESS', "the API refuses writes outside the user's areas before writing, and allows bookkeeping", async () => {
+    await _withEditAccess({ AdminUsers: '["dschwab"]', EditInventoryUsers: '["dschwab"]' }, async () => {
+        const inventory = await _refusal(() => Requests.saveInventoryTabData([], 'NO_SUCH_TAB'));
+        const unlock = await _refusal(() => Requests.forceUnlockSheet('INVENTORY', 'NO_SUCH_TAB'));
+        assertEqual([inventory?.code, inventory?.kind, /edit access to inventory/.test(inventory?.message || ''), unlock?.code], ['NOT_PERMITTED', 'permission', true, 'NOT_PERMITTED'], 'inventory refused');
+        const locked = await Requests.lockSheet('EDIT_ACCESS_TEST', 'A', 'test@example.com');
+        const unlocked = await Requests.unlockSheet('EDIT_ACCESS_TEST', 'A', 'test@example.com');
+        assertEqual([locked, unlocked], [true, true], 'locks are bookkeeping');
+    });
+    assertEqual((await Requests.getPreferences()).find(p => p.id === 'AdminUsers')?.value, '["dschwab", "test"]', 'restored');
+});
+
+test('EDIT ACCESS', 'preference and page note saves need the area of every row they change', async () => {
+    await _withEditAccess({ AdminUsers: '["dschwab"]', EditScheduleUsers: '["dschwab"]' }, async () => {
+        const prefs = await Requests.getPreferences();
+        const withValue = (id, value) => prefs.map(p => p.id === id ? { ...p, value } : { ...p });
+        const schedule = await _refusal(() => Requests.savePreferences(withValue('ScheduleShipOffsetDaysFromShow', '15')));
+        const report = await _refusal(() => Requests.savePreferences(withValue('ProjectionFutureYears', '2')));
+        const access = await _refusal(() => Requests.savePreferences(withValue('EditScheduleUsers', '["*"]')));
+        const notes = await Requests.getPageNotes();
+        const note = await _refusal(() => Requests.savePageNotes([...notes, { Path: 'schedule/design-queue', Note: 'n', Color: '', Size: 'Normal', edithistory: '' }]));
+        assertEqual([schedule?.message.includes('the schedule'), report?.message.includes('admin settings'), access?.code, note?.code], [true, true, 'NOT_PERMITTED', 'NOT_PERMITTED'], 'refused');
+        const inventory = await _refusal(() => Requests.savePreferences(withValue('InventoryNoteMaxLength', '30')));
+        assertEqual([inventory, (await Requests.getPreferences()).find(p => p.id === 'InventoryNoteMaxLength')?.value], [null, '30'], 'inventory row saved');
+    });
+    assertEqual((await Requests.getPreferences()).find(p => p.id === 'InventoryNoteMaxLength')?.value, '25', 'restored');
 });
 
 // ── Group 36: Edit History ────────────────────────────────────────────────────

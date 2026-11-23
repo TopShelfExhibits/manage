@@ -1,5 +1,5 @@
-import { html, Requests, DataView, getReactiveStore, NavigationRegistry, invalidateCache, authState, undoRegistry, EditHistoryUtils, todayISOString, ProposalUtils, getInventoryNoteMaxLength, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, isTemporaryAdmin, paramToggleValue } from '../../index.js';
-import { sheetLockMixin } from '../../utils/sheetLockMixin.js';
+import { html, Requests, DataView, getReactiveStore, NavigationRegistry, invalidateCache, authState, undoRegistry, EditHistoryUtils, todayISOString, ProposalUtils, getInventoryNoteMaxLength, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, editAccess, paramToggleValue } from '../../index.js';
+import { editLockMixin } from '../../utils/editLock.js';
 import { thumbnailStyle, iconLabel } from '../../utils/views/viewStyles.js';
 import { CellRenderer, RowDeletionButton } from '../interface/cells.js';
 import { getProposalsStore, proposalPath, sendEditsToProposal } from '../../utils/inventoryProposals.js';
@@ -555,7 +555,7 @@ const INVENTORY_DELETED_VIEWS = {
 };
 
 export const InventoryTableComponent = {
-    mixins: [sheetLockMixin],
+    mixins: [editLockMixin],
     components: {
         DataView,
         CellRenderer,
@@ -588,6 +588,7 @@ export const InventoryTableComponent = {
             archivedStore: null,
             revertNote: '',
             INVENTORY_DELETED_VIEWS,
+            editArea: 'inventory',
             lockNamespace: 'INVENTORY',
             shortageAlertsStore: getShortageAlertsStore(),
             itemDecorationKeys: ['itemNumber', 'description']
@@ -654,7 +655,7 @@ export const InventoryTableComponent = {
         editModeName() {
             return this.allowEdit ? 'batch' : 'none';
         },
-        // Only admins restore deleted items (TEMPORARY admin check: see isTemporaryAdmin)
+        // Only admins restore deleted items
         deletedViewPatches() {
             if (this.isAdmin) return [];
             return [{ patch: { columns: INVENTORY_DELETED_VIEWS.views[0].columns.filter(key => key !== '_restore') } }];
@@ -740,17 +741,7 @@ export const InventoryTableComponent = {
         },
         banners() {
             return [
-                {
-                    key: 'lock',
-                    message: this.lockedBySelf
-                        ? 'You have this table open for editing on another device.'
-                        : `Locked for edit by: ${this.lockOwnerDisplay}`,
-                    visible: this.lockedByOther,
-                    dismissible: false,
-                    action: this.lockedBySelf
-                        ? { label: 'Claim this device', fn: () => this.claimLock() }
-                        : null
-                },
+                this.editBanner,
                 {
                     key: 'conflict',
                     severity: SEVERITY.critical,
@@ -772,17 +763,9 @@ export const InventoryTableComponent = {
                 }
             ];
         },
-        allowEdit() {
-            // Inventory is always in edit mode, unless another user or device holds the lock
-            return !this.lockedByOther && this.lockCheckComplete;
-        },
-        allowSave() {
-            return this.isDirty && !this.lockedByOther && this.lockCheckComplete;
-        },
-        // TEMPORARY: shows or hides the admin-only buttons (delete, restore) until a real admin
-        // system with permissions replaces isTemporaryAdmin
+        // Admin-only buttons: delete from history, restore deleted items
         isAdmin() {
-            return isTemporaryAdmin();
+            return editAccess().admin;
         },
         // Which sub-rows show under items (INVENTORY_DETAIL_TOGGLES, kept in the URL)
         detailToggles() {
@@ -819,9 +802,6 @@ export const InventoryTableComponent = {
                 this.$notify.setBanners(this.containerPath, newBanners);
             },
             immediate: true
-        },
-        isDirty(newValue) {
-            this.handleLockState(newValue);
         }
     },
     beforeUnmount() {
@@ -837,12 +817,6 @@ export const InventoryTableComponent = {
             if (key !== 'itemNumber') return [];
             return itemShortageCards(this.shortagesByItem.get(row.itemNumber), getShortageAlertDays(), this.appContext?.navigateToPath);
         },
-        onLockAcquireFailed() {
-            if (this.inventoryTableStore) {
-                this.inventoryTableStore.setData(this.inventoryTableStore.originalData);
-            }
-        },
-
         async handleRefresh() {
             this.$modal.confirm(
                 'This removes undo history and clears unsaved changes.',
@@ -1282,7 +1256,6 @@ export const InventoryTableComponent = {
                     <span v-if="field.key === '_historyDate'" :class="['history-meta', { 'history-unsaved-label': currentHistoryMeta(row).unsaved }]">{{ currentHistoryMeta(row).date }}</span>
                     <span v-else-if="field.key === '_historyUser'" class="history-meta">{{ currentHistoryMeta(row).user }}</span>
                     <span v-else-if="field.key === '_historyNote'" class="history-meta">{{ currentHistoryMeta(row).note }}</span>
-                    <!-- TEMPORARY admin check (isAdmin), until the admin system replaces it -->
                     <RowDeletionButton v-else-if="field.key === '_revert' && historyMode && isAdmin"
                         :marked="isMarkedForDeletion(row)"
                         title="Mark this item for deletion; saving removes it"
@@ -1363,7 +1336,6 @@ export const InventoryTableComponent = {
                 class="inventory-deleted-rows"
             >
                 <template #cell="{ row, field }">
-                    <!-- TEMPORARY admin check (isAdmin), until the admin system replaces it -->
                     <button v-if="field.key === '_restore' && isAdmin"
                         class="button-symbol purple"
                         :title="'Put ' + row.itemNumber + ' back in ' + tabTitle + '; saving restores it'"

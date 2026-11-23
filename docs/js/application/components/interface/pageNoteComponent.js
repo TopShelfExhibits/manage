@@ -1,4 +1,6 @@
-import { html, Requests, getReactiveStore, modalManager, authState } from '../../index.js';
+import { html, Requests, getReactiveStore, modalManager, canEdit } from '../../index.js';
+import { modalLockMixin } from '../../utils/editLock.js';
+import { editAreaOfPage } from '../../../data_management/utils/helpers.js';
 
 // Shared store for all page notes — loaded once, reused across all container instances
 function getNotesStore() {
@@ -11,6 +13,7 @@ function getNotesStore() {
 
 // Modal component rendered inside the ModalManager for editing/adding a note
 const PageNoteEditModal = {
+    mixins: [modalLockMixin],
     props: {
         existingNote: { type: Object, default: null },
         containerPath: { type: String, required: true },
@@ -22,10 +25,8 @@ const PageNoteEditModal = {
             noteText: '',
             noteColor: '',
             noteSize: 'Normal',
-            isLockedByOther: false,
-            lockOwner: null,
+            modalLock: { namespace: 'CACHE', key: 'Notes', what: 'Page notes' },
             isSaving: false,
-            lockAcquired: false,
             colorOptions: [
                 { value: '', label: 'Normal' },
                 { value: 'blue', label: 'Blue' },
@@ -42,59 +43,22 @@ const PageNoteEditModal = {
             ]
         };
     },
-    async mounted() {
+    mounted() {
         this.noteText = this.existingNote?.Note || '';
         this.noteColor = this.existingNote?.Color || '';
         this.noteSize = this.existingNote?.Size || 'Normal';
-        await this.acquireLock();
-    },
-    beforeUnmount() {
-        if (this.lockAcquired) {
-            this.releaseLock();
-        }
     },
     computed: {
-        lockOwnerDisplay() {
-            return this.lockOwner?.split('@')[0] || 'another user';
-        },
-        canEdit() {
-            return !this.isLockedByOther && !this.isSaving;
+        canSave() {
+            return !this.lockError && !this.isSaving;
         }
     },
     methods: {
-        async acquireLock() {
-            const user = authState.user?.email;
-            if (!user) return;
-            try {
-                const existing = await Requests.getSheetLock('CACHE', 'Notes');
-                if (existing && existing.user !== user) {
-                    this.isLockedByOther = true;
-                    this.lockOwner = existing.user;
-                    return;
-                }
-                await Requests.lockSheet('CACHE', 'Notes', user);
-                this.lockAcquired = true;
-            } catch (e) {
-                console.warn('[PageNoteEditModal] Failed to acquire lock:', e);
-            }
-        },
-        async releaseLock() {
-            const user = authState.user?.email;
-            if (!user) return;
-            this.lockAcquired = false;
-            try {
-                await Requests.unlockSheet('CACHE', 'Notes', user);
-            } catch (e) {
-                console.warn('[PageNoteEditModal] Failed to release lock:', e);
-            }
-        },
         async save() {
-            if (!this.canEdit) return;
+            if (!this.canSave) return;
             this.isSaving = true;
             try {
                 await this.onSaved(this.noteText.trim(), this.noteColor, this.noteSize);
-                this.lockAcquired = false;
-                await this.releaseLock();
                 this.$emit('close-modal');
             } catch (e) {
                 modalManager.error(e?.message || 'Failed to save page note.', 'Save Failed');
@@ -103,12 +67,10 @@ const PageNoteEditModal = {
             }
         },
         async remove() {
-            if (!this.canEdit) return;
+            if (!this.canSave) return;
             this.isSaving = true;
             try {
                 await this.onRemoved();
-                this.lockAcquired = false;
-                await this.releaseLock();
                 this.$emit('close-modal');
             } catch (e) {
                 modalManager.error(e?.message || 'Failed to remove page note.', 'Remove Failed');
@@ -122,8 +84,8 @@ const PageNoteEditModal = {
     },
     template: html`
       <div class="page-note-edit-menu">
-        <div v-if="isLockedByOther" class="card red">
-            <p>Notes are currently being edited by <strong>{{ lockOwnerDisplay }}</strong>.</p>
+        <div v-if="lockError" class="card red">
+            <p>{{ lockError }}</p>
         </div>
         <template v-else>
             <div class="page-note-edit-field">
@@ -153,9 +115,9 @@ const PageNoteEditModal = {
             </div>
         </template>
         <div class="button-bar">
-            <button :disabled="!canEdit" @click="save">Save</button>
-            <button v-if="existingNote && !isLockedByOther"
-                    :disabled="!canEdit"
+            <button :disabled="!canSave" @click="save">Save</button>
+            <button v-if="existingNote && !lockError"
+                    :disabled="!canSave"
                     class="gray"
                     @click="remove">Remove Note</button>
             <button class="gray" @click="cancel">Cancel</button>
@@ -179,6 +141,10 @@ export const PageNoteMenuComponent = {
         currentNote() {
             if (!Array.isArray(this.notesStore.data) || !this.cleanPath) return null;
             return this.notesStore.data.find(n => n.Path === this.cleanPath) || null;
+        },
+        // A note belongs to its page's edit area (pages outside inventory, pack lists and the schedule: admin)
+        mayEdit() {
+            return canEdit(editAreaOfPage(this.cleanPath));
         }
     },
     methods: {
@@ -225,7 +191,7 @@ export const PageNoteMenuComponent = {
         }
     },
     template: html`
-        <div class="page-note-menu-item">
+        <div v-if="mayEdit" class="page-note-menu-item">
             <button @click="openEditModal">
                 {{ currentNote ? 'Modify Page Note' : 'Add Page Note' }}
             </button>

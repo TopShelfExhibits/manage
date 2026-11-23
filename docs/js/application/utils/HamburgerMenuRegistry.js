@@ -1,10 +1,11 @@
-import { html, DashboardToggleComponent, NavigationRegistry, Requests } from '../index.js';
+import { html, DashboardToggleComponent, NavigationRegistry, Requests, canEdit } from '../index.js';
+import { editAreaOfTable } from '../../data_management/utils/helpers.js';
 import { PageNoteMenuComponent } from '../components/interface/pageNoteComponent.js';
 import { PreferencesMenuComponent } from '../components/interface/preferencesComponent.js';
 
 const { reactive } = Vue;
 
-// Lock Removal Menu Component (reusable across all domains)
+// Lock Removal Menu Component (reusable across all domains): for users who may edit what the lock guards
 const LockRemovalMenuComponent = {
     name: 'LockRemovalMenuComponent',
     props: {
@@ -31,7 +32,7 @@ const LockRemovalMenuComponent = {
             return email.includes('@') ? email.split('@')[0] : email;
         },
         menuItem() {
-            if (this.isLoadingLockInfo || !this.lockInfo) {
+            if (this.isLoadingLockInfo || !this.lockInfo || !canEdit(editAreaOfTable(this.sheetName))) {
                 return null;
             }
             return {

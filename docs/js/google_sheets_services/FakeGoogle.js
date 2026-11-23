@@ -1123,6 +1123,11 @@ export class FakeGoogleSheetsService {
                 ['InventoryDescriptionOnly', 'Omit Quantity Column', 'list of inventories that omit the quantity column, added to packlists as descriptions only', 'inventory*', 'json', '["ADDITIONS"]', ''],
                 ['InventoryNoteMaxLength', 'Inventory Note Length', 'maximum characters in an inventory save note (edit history, scheduled changes, proposal commits)', 'inventory*', 'integer', '25', ''],
                 ['InventoryShortageAlertDays', 'Shortage Alert Days', 'days ahead the inventory shortage alerts look; 0 turns them off', 'inventory*', 'integer', '120', ''],
+                // Edit access (helpers.js resolveEditAccess; the admin page): the test user is an admin
+                ['AdminUsers', 'Admins', 'usernames (the email before @) who edit everything and open the admin page', 'admin', 'json', '["dschwab", "test"]', ''],
+                ['EditInventoryUsers', 'Inventory Editors', 'usernames who may edit inventory, proposals and inventory parameters; "*" for everyone', 'admin', 'json', '["*"]', ''],
+                ['EditPacklistsUsers', 'Pack List Editors', 'usernames who may edit pack lists and pack list parameters; "*" for everyone', 'admin', 'json', '["*"]', ''],
+                ['EditScheduleUsers', 'Schedule Editors', 'usernames who may edit the schedule (design queue, transships, show names and links) and schedule parameters; "*" for everyone', 'admin', 'json', '["*"]', ''],
                 // Inventory projection (data_management/utils/inventory-projection.js, PROJECTION_SETTINGS)
                 ['ProjectionFutureYears', 'Future Years', 'years ahead to project, from this month', 'reports/inventory-projection, reports/expected-work', 'integer', '1', ''],
                 ['ProjectionUsageMonths', 'Usage Months', 'full months of pack list use that item use per square foot is learned from', 'reports/inventory-projection', 'integer', '3', ''],
