@@ -88,7 +88,6 @@ export const InventoryItemReport = {
             qtyFilter: DEFAULT_QTY_FILTER,
             hasPerformedInitialSync: false,
             itemThumbnailsStore: getItemThumbnailsStore(),
-            isPrinting: false,
             ITEM_REPORT_FIELDS,
             ITEM_REPORT_VIEWS,
             NavigationRegistry
@@ -457,26 +456,6 @@ export const InventoryItemReport = {
             }
         },
 
-        async handlePrint() {
-            // If not on the item shortage report page, navigate to it first
-            if (this.navigateToPath) {
-                this.navigateToPath(this.containerPath || 'reports/item-shortages');
-            }
-
-            this.isPrinting = true;
-
-            // Wait for DOM update
-            await this.$nextTick();
-            
-            // Print
-            window.print();
-            
-            // Restore state after printing
-            setTimeout(() => {
-                this.isPrinting = false;
-            }, 100);
-        },
-
     },
     mounted() {
         const params = NavigationRegistry.getParametersForContainer(
@@ -492,13 +471,6 @@ export const InventoryItemReport = {
     },
     template: html`
         <div>
-            <!-- Print-only Header -->
-            <div class="print-header">
-                <img src="assets/logo.png" alt="Top Shelf Exhibits Logo" class="print-logo" />
-                <h1>Item Shortage Report</h1>
-                <span class="page-number"></span>
-            </div>
-
             <div v-if="error" class="card red">
                 <p>{{ error }}</p>
             </div>
@@ -510,7 +482,6 @@ export const InventoryItemReport = {
                 :container-path="containerPath || 'reports/item-shortages'"
                 :navigate-to-path="navigateToPath"
                 :action="reportAction"
-                :printing="isPrinting"
                 :hide-group-members="false"
                 :show-search="true"
                 :sync-search-with-url="true"
@@ -537,9 +508,6 @@ export const InventoryItemReport = {
                             @category-selected="handleCategorySelected"
                         />
                         <input type="number" :title="'Show items with less than ' + qtyFilter + ' remaining'" :value="qtyFilter" @change="handleMinThresholdChange" style="width:60px" />
-                        <button @click="handlePrint" :disabled="isLoading || isAnalyzing" class="button-symbol white" title="Print Item Shortage Report">
-                            <span class="material-symbols-outlined">print</span>
-                        </button>
                     </div>
                 </template>
             </DataView>

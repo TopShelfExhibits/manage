@@ -96,7 +96,7 @@ export function useStickyHeader({
     function _getTopOffsetPx(stickyEl) {
         if (_offsetEl && _offsetEl !== stickyEl) _offsetEl.style.removeProperty('--navbar-sticky-offset');
         _offsetEl = stickyEl;
-        _cardEl = stickyEl.closest('.dashboard-card > .content');
+        _cardEl = stickyEl.closest('.dashboard-card .container-content');
         if (!_cardEl) {
             stickyEl.style.removeProperty('--navbar-sticky-offset');
             return _getNavbarOffsetPx();

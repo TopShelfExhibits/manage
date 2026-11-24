@@ -91,8 +91,6 @@ Ongoing User Conversations:
 - [ ] some clicks doubleclick (opening sched details for the first time, some other things that I can't remember) this might be a latency issue, or a click handling issue, or a click action swap timing issue
 - [?] opening details pane and other clicks can reset scrolltop?
 - [ ] refreshing packlists leaves undo history in odd state.
-- [ ] printing pages needs to be fixed on chrome / FF to correctly add header spacing and convert components into printable versions.
-- [ ] packlist print from dashboard will not print correctly if not on packlist page first because navigation doesn't complete before the print command locks the interface
 
 **Application tasks**
 

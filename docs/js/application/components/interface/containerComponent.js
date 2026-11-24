@@ -1,7 +1,8 @@
-import { html, BreadcrumbComponent, NavigationRegistry, BannerNotifications, SEVERITY } from '../../index.js';
+import { html, BreadcrumbComponent, NavigationRegistry, BannerNotifications, SEVERITY, offsetToISO, parseDate, toUSDateString } from '../../index.js';
 import { PageNoteComponent } from './pageNoteComponent.js';
 import { URLRouter } from '../../utils/urlRouter.js';
 import { viewportChrome } from '../../utils/useContainerSize.js';
+import { printState } from '../../utils/printing.js';
 
 // Container component functionality
 export const ContainerComponent = {
@@ -61,9 +62,47 @@ export const ContainerComponent = {
         pageActions() {
             if (this.cardStyle || !this.containerPath) return [];
             return [
+                { key: 'print', icon: 'print', label: 'Print', fn: () => window.print() },
                 { key: 'bookmark', icon: 'bookmark', label: 'Bookmark', fn: this.bookmarkContainer },
                 { key: 'share', icon: 'share', label: 'Share Link', fn: this.shareContainer }
             ];
+        },
+        // The page's name, as its breadcrumb reads ("Inventory / Furniture")
+        pathText() {
+            void NavigationRegistry.routeRegistrationVersion.value; // pages register their routes late
+            const segments = this.containerPath.split('/').filter(s => s.length > 0);
+            return segments.map((_, i) => NavigationRegistry.getDisplayName(segments.slice(0, i + 1).join('/'))).join(' / ');
+        },
+        currentParams() {
+            return NavigationRegistry.getParametersForContainer(this.containerPath, this.appContext.currentPath);
+        },
+        // The page's parameters in words ("from 01/10/2025 to 06/30/2025, calendar"), or ''
+        paramText() {
+            // A date filter's value: a day offset from today or an ISO date, else (a show) as it is
+            const dateText = (value) => {
+                const iso = offsetToISO(value);
+                return (iso && toUSDateString(parseDate(iso))) || String(value);
+            };
+            const parts = [];
+            for (const [key, val] of Object.entries(this.currentParams)) {
+                if (key === 'dateFilters' && Array.isArray(val)) {
+                    val.filter(f => f.value !== undefined && f.value !== null && f.value !== '').forEach(f => {
+                        const column = f.column && f.column !== 'Date' ? `${f.column} ` : '';
+                        const word = f.type === 'after' ? 'from ' : f.type === 'before' ? 'to ' : '';
+                        parts.push(`${column}${word}${dateText(f.value)}`);
+                    });
+                } else if (key === 'textFilters' && Array.isArray(val)) {
+                    val.forEach(f => Array.isArray(f.values) && parts.push(...f.values.map(String)));
+                } else if (typeof val !== 'object') {
+                    parts.push(String(val));
+                }
+            }
+            return parts.join(', ');
+        },
+        // Re-read when printing starts, so a page left open shows the day it was printed
+        printedOn() {
+            void printState.active;
+            return new Date().toLocaleDateString();
         },
         headerActions() {
             return this.compactPage ? [] : this.pageActions;
@@ -142,42 +181,13 @@ export const ContainerComponent = {
             });
         },
         bookmarkContainer() {
-            // Build breadcrumb path text from segment names
-            const pathSegments = this.containerPath.split('/').filter(s => s.length > 0);
-            const pathText = pathSegments.map(segment => {
-                const name = NavigationRegistry.getDisplayName(segment);
-                return name !== 'Unknown' ? name : segment.charAt(0).toUpperCase() + segment.slice(1);
-            }).join(' / ');
-
-            // Get current parameters and build full path for navigation
-            const currentParams = NavigationRegistry.getParametersForContainer(this.containerPath, this.appContext.currentPath);
-            const hasParams = Object.keys(currentParams).length > 0;
-            const bookmarkPath = hasParams
+            const currentParams = this.currentParams;
+            const bookmarkPath = Object.keys(currentParams).length > 0
                 ? NavigationRegistry.buildPath(this.containerPath, currentParams)
                 : this.containerPath;
+            const pathText = this.pathText;
+            const paramSuffix = this.paramText ? ` (${this.paramText})` : '';
 
-            // Build human-readable shorthand from parameter values
-            let paramSuffix = '';
-            if (hasParams) {
-                const parts = [];
-                for (const [key, val] of Object.entries(currentParams)) {
-                    if (key === 'dateFilters' && Array.isArray(val)) {
-                        const after = val.find(f => f.type === 'after');
-                        const before = val.find(f => f.type === 'before');
-                        if (after && before) {
-                            parts.push(`${after.value}–${before.value}`);
-                        } else {
-                            val.forEach(f => f.value && parts.push(String(f.value)));
-                        }
-                    } else if (key === 'textFilters' && Array.isArray(val)) {
-                        val.forEach(f => Array.isArray(f.values) && parts.push(...f.values.map(String)));
-                    } else if (typeof val !== 'object') {
-                        parts.push(String(val));
-                    }
-                }
-                if (parts.length > 0) paramSuffix = ` (${parts.join(', ')})`;
-            }
-            
             // Store reference to appContext for the action callback (stable across re-renders)
             const appCtx = this.appContext;
             
@@ -239,18 +249,40 @@ export const ContainerComponent = {
                     </button>
                 </div>
             </div>
-            
-            <div class="content">
-                <PageNoteComponent v-if="containerPath" :container-path="containerPath" />
-                <BannerNotifications :banners="containerBanners" :scope="containerPath" />
-                <slot name="content">
-                    <div class="content">
-                        <div class="card red">
-                            <p>nothing found at "{{ containerPath }}"</p>
+
+            <!-- The print frame: a real table, so the browser repeats its heading row (the print
+                 header) at the top of every printed page; Chrome repeats only a real table's. Its
+                 cells are divs, so the stylesheet's "td ..." rules don't reach the page. On screen it
+                 lays out as if it weren't there (styles.css, .print-frame). -->
+            <table class="print-frame">
+                <thead v-if="!cardStyle && containerPath">
+                    <tr><div class="print-frame-cell">
+                        <div class="print-page-header">
+                            <img src="assets/logo.png" alt="Top Shelf Exhibits" class="print-logo" />
+                            <div class="print-title">
+                                <h1>{{ pathText }}</h1>
+                                <p v-if="paramText">{{ paramText }}</p>
+                            </div>
+                            <p class="print-date">Printed {{ printedOn }}</p>
                         </div>
-                    </div>
-                </slot>
-            </div>
+                    </div></tr>
+                </thead>
+                <tbody>
+                    <tr><div class="print-frame-cell">
+                        <div class="content container-content">
+                            <PageNoteComponent v-if="containerPath" :container-path="containerPath" />
+                            <BannerNotifications :banners="containerBanners" :scope="containerPath" />
+                            <slot name="content">
+                                <div class="content">
+                                    <div class="card red">
+                                        <p>nothing found at "{{ containerPath }}"</p>
+                                    </div>
+                                </div>
+                            </slot>
+                        </div>
+                    </div></tr>
+                </tbody>
+            </table>
         </div>
     `
 };

@@ -205,7 +205,7 @@ export const DashboardCell = {
         },
         miniature(isMini) {
             // A miniature shows the top of its page (and drops any fixed sticky header)
-            if (isMini) this.$el?.querySelector?.('.dashboard-card > .content')?.scrollTo({ top: 0 });
+            if (isMini) this.$el?.querySelector?.('.dashboard-card .container-content')?.scrollTo({ top: 0 });
         }
     },
     computed: {
