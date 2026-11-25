@@ -85,6 +85,25 @@ export function parseDate(val, forceLocal = true, defaultYear = null) {
     return null;
 }
 
+const NINE_MONTHS_MS = 9 * 30 * 86400000;
+
+/**
+ * The date moved by a year when it is more than nine months from the anchor: back when after it,
+ * forward when before it. Puts a date given the wrong year (an M/D read with the Year column, or a
+ * year Sheets filled in when the date was typed) beside its show across a year boundary.
+ * @param {Date|null} date
+ * @param {Date|null} anchor - Usually the show start; without one the date is returned as is
+ * @returns {Date|null}
+ */
+export function alignYear(date, anchor) {
+    if (!date || !anchor) return date;
+    const diff = date - anchor;
+    if (Math.abs(diff) <= NINE_MONTHS_MS) return date;
+    const moved = new Date(date);
+    moved.setFullYear(date.getFullYear() + (diff > 0 ? -1 : 1));
+    return moved;
+}
+
 /**
  * Converts a Date object to a YYYY-MM-DD date string using local calendar date.
  * @param {Date} date

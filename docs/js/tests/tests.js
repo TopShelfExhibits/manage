@@ -53,12 +53,12 @@ import { applyColorRule, colorFor, rowColorFor } from '../application/utils/view
 import { containerTier, BREAKPOINTS } from '../application/utils/useContainerSize.js';
 import { createScrollHider } from '../application/utils/scrollHider.js';
 import { DEFAULT_DASHBOARD } from '../application/utils/dashboardLayout.js';
-import { parseBoothSquareFeet } from '../data_management/utils/helpers.js';
+import { parseBoothSquareFeet, alignYear, toUSDateString } from '../data_management/utils/helpers.js';
 import { monthOf, addMonths, monthRange, shiftYears, peakByMonth, itemUse, itemQuantity, resolveProjectionSettings, growthMultiplier, projectVolume, fillShows, projectInventory, itemShortages } from '../data_management/utils/inventory-projection.js';
 import { redirectPath, URLRouter } from '../application/utils/urlRouter.js';
 import { todayISOString, setTestToday, startOfTodayMs, resolveShortageAlertDays, shortageAlertDateFilters, INVENTORY_TAB_PREFERENCES, resolveInventoryTabList, itemVariantBase, resolveItemVariant, itemVariantFamilies, itemVariantKey, parseItemVariants, searchFilter, textFiltersToSearchParams, parseSearchParameters } from '../data_management/utils/helpers.js';
 import { instantWriteEntry, identityKey, cellKey, joinKey } from '../data_management/utils/instant-write-config.js';
-import { estimateShipDate } from '../data_management/utils/ship-date.js';
+import { estimateShipDate, scheduleRowDate } from '../data_management/utils/ship-date.js';
 import { parseA1Range, gridNeeded, clipRangeToGrid, isGridLimitError } from '../google_sheets_services/gridRanges.js';
 import { AUTH_STATUS, classifyError, isAuthError, isNetworkError, isIntegrityError } from '../auth/authStatus.js';
 import { GoogleSheetsService as RealSheetsService } from '../google_sheets_services/GoogleSheetsData.js';
@@ -77,7 +77,7 @@ import { checkSheetHealth } from './sheetHealth.js';
 import { guessColumnType, columnTypesEntry, columnTypeMap, columnTypeOf, isOpaqueType } from '../data_management/utils/column-types.js';
 import { migrateThumbnails } from '../data_management/migrations/thumbnail-column.js';
 import { buildScheduleFields } from '../data_management/abstraction/scheduleFields.js';
-import { withShipDate } from '../application/utils/scheduleShipping.js';
+import { withShipDate, estimatedShipText } from '../application/utils/scheduleShipping.js';
 
 // ── Runner ────────────────────────────────────────────────────────────────────
 
@@ -2750,6 +2750,51 @@ test('ROW TRANSSHIP AND DATES', 'normalizeEndDate returns full MM/DD/YYYY', asyn
         'S. Start': '3/8', 'S. End': '3/11', Year: '2026'
     });
     assertEqual(result, '03/11/2026', 'normalizeEndDate M/D with Year context');
+});
+
+// ── Year boundary dates ───────────────────────────────────────────────────────
+// Every Schedule date but S. Start is read in its show's year (scheduleRowDate): an M/D takes
+// the Year column, then a date more than nine months from S. Start moves a year toward it.
+// Sheets fills in the year a date is typed in, so "1/7" typed in November 2026 for a January 2027
+// show reads 1/7/2026; it must show as 01/07/2027 (it showed 01/07/2026: the ship correction only
+// moved dates back). An S. Start with its own year must not be pulled back to the Year column
+// (the S. Start − 14 days fallback did that).
+
+test('YEAR BOUNDARY DATES', 'alignYear moves a date over nine months away a year toward the anchor', async () => {
+    const day = (y, m, d) => new Date(y, m - 1, d, 12);
+    const us = (date) => toUSDateString(date);
+    assertEqual(us(alignYear(day(2026, 1, 7), day(2027, 1, 19))), '01/07/2027', 'a year early → forward');
+    assertEqual(us(alignYear(day(2027, 12, 18), day(2027, 1, 12))), '12/18/2026', 'a year late → back');
+    assertEqual(us(alignYear(day(2026, 10, 1), day(2027, 1, 19))), '10/01/2026', 'within nine months: unchanged');
+    assertEqual(us(alignYear(day(2026, 1, 7), null)), '01/07/2026', 'no anchor: unchanged');
+    assertEqual(alignYear(null, day(2027, 1, 19)), null, 'no date');
+});
+
+test('YEAR BOUNDARY DATES', 'Ship: a typed date with the wrong year, a December ship date and an S. Start with its own year', async () => {
+    const shot = { 'S. Start': '1/19', 'S. End': '1/22', Year: '2027' };
+    assertEqual(await Requests.guessShipDate({ ...shot, Ship: '1/7/2026' }), '01/07/2027', 'Sheets-filled year moves forward');
+    assertEqual(await Requests.guessShipDate({ ...shot, Ship: '1/18/2026' }), '01/18/2027', 'another');
+    assertEqual(await Requests.guessShipDate({ Ship: '12/18', 'S. Start': '1/10', Year: '2027' }), '12/18/2026', 'December ship for a January show');
+    assertEqual(await Requests.guessShipDate({ Ship: '1/7', 'S. Start': '1/19/2027', Year: '2026' }), '01/07/2027', 'M/D beside an S. Start in the next year');
+    assertEqual(await Requests.guessShipDate({ ...shot, 'S. Install': '1/14/2026' }), '01/07/2027', 'S. Install − 7 days, its year corrected');
+    assertEqual(await Requests.guessShipDate({ 'S. Start': '1/19/2027', Year: '2026' }), '01/05/2027', 'S. Start − 14 days keeps the start\'s year');
+    assertEqual(await Requests.guessShipDate({ 'S. Start': '1/5', Year: '2026' }), '12/22/2025', 'S. Start − 14 days crosses into the previous year');
+});
+
+test('YEAR BOUNDARY DATES', 'the Schedule page shows the corrected Ship (withShipDate on a normalized row)', async () => {
+    // The page's S. Start already holds the normalized full date
+    const row = { Show: 'SHOT Show', Client: 'Gearfire', Year: '2027', 'S. Start': '01/19/2027', 'S. End': '01/22/2027', Ship: '1/5/2026' };
+    assertEqual(withShipDate(row).Ship, '01/05/2027', 'shown Ship');
+    assertEqual(estimatedShipText({ ...row, Ship: '' }), '01/05/2027', 'estimated from S. Start');
+});
+
+test('YEAR BOUNDARY DATES', 'S. End and the return date cross the year with the show', async () => {
+    const newYear = { 'S. Start': '12/30', 'S. End': '1/2', Year: '2026' };
+    assertEqual(await Requests.normalizeEndDate(newYear), '01/02/2027', 'S. End after New Year');
+    assertEqual(await ProductionUtils.getProjectReturnDateFromRow(newYear), '2027-01-16', 'S. End + 14 days');
+    assertEqual(await ProductionUtils.getProjectReturnDateFromRow({ ...newYear, Recieved: '1/8' }), '2027-01-08', 'M/D received after New Year');
+    assertEqual(await ProductionUtils.getProjectReturnDateFromRow({ 'S. Start': '1/19', 'S. End': '1/22', Year: '2027', Recieved: '1/30/2026' }), '2027-01-30', 'Sheets-filled year moves forward');
+    assertEqual(scheduleRowDate({ 'S. Start': '1/19/2027', Year: '2026' }, 'S. Start').getFullYear(), 2027, 'S. Start is read as written');
 });
 
 // ── Group 27: Packlist Convenience Queries ────────────────────────────────────

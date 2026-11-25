@@ -164,37 +164,9 @@ static async getOverlappingShows(deps, parameters = null, searchParams = null) {
 
 ### Existing Robust Year Boundary Logic
 
-The codebase DOES have excellent year boundary handling in `_calculateShipDate()` and `_calculateReturnDate()` (lines 1080-1207):
+Current code (2026-11-25): every Schedule date but S. Start is read through `scheduleRowDate(row, column)` (`data_management/utils/ship-date.js`). An M/D date takes the Year column; the date then goes through `alignYear` (`helpers.js`), which moves it a year toward S. Start when it is more than nine months away, in either direction. The ship estimate, the return date, `normalizeEndDate` and the date filters' generic columns all use it. S. Start is read as written.
 
-**Ship Date Year Correction:**
-
-```javascript
-// If ship is after show start and both are in the same year,
-// move ship to previous year (handles Dec ship for Jan show)
-if (sStart && ship >= sStart) {
-  const shipPrevYear = new Date(ship);
-  shipPrevYear.setFullYear(ship.getFullYear() - 1);
-  ship = shipPrevYear;
-}
-```
-
-**Return Year Correction:**
-
-```javascript
-// If return is before dates, move return to next year
-// (handles Jan return for Dec show)
-if (sEnd && ret <= sEnd) {
-  const retNextYear = new Date(ret);
-  retNextYear.setFullYear(ret.getFullYear() + 1);
-  ret = retNextYear;
-}
-```
-
-This logic correctly handles year boundaries by:
-
-1. Checking relationships between dates
-2. Adjusting years when dates are out of logical order
-3. Using the Year column as the baseline reference
+Both directions matter. A December ship date for a January show (M/D with the show's Year) moves back. Sheets fills in the year a date is typed in, so "1/7" typed in November 2026 for a January 2027 show is stored as 1/7/2026 and moves forward. The ship correction used to move dates back only, so the Schedule showed 01/07/2026 for that row. Tests: YEAR BOUNDARY DATES.
 
 ### Fix Required
 

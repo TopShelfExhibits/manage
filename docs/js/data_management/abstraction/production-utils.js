@@ -1,5 +1,5 @@
 import { Database, ApplicationUtils, offsetToISO, parseDate, toISODateString, toUSDateString, wrapMethods, searchFilter, GetTopFuzzyMatch, normalizeHeaderName, normalizeText, normalizeMatchKey, SEVERITY } from '../index.js';
-import { estimateShipDate as _calculateShipDate } from '../utils/ship-date.js'; // ship date with fallbacks
+import { estimateShipDate as _calculateShipDate, scheduleRowDate } from '../utils/ship-date.js'; // ship date with fallbacks; a row's dates in its show's year
 import { parseBoothSquareFeet } from '../utils/helpers.js';
 import { isCheckedValue } from '../utils/checkbox-values.js';
 import { WORK_DONE_COLUMNS } from '../utils/work-projection.js';
@@ -949,7 +949,7 @@ class productionUtils_uncached {
     }
 
     static async normalizeEndDate(deps, row) {
-        try { return toUSDateString(parseDate(row['S. End'], true, row.Year)); } catch (e) { return null; }
+        try { return toUSDateString(scheduleRowDate(row, 'S. End')); } catch (e) { return null; }
     }
 
 
@@ -1364,31 +1364,9 @@ function _rowDate(row, column, filterType) {
         return showDate;
     }
 
-    // Generic date column: parse with Year context, then apply year-boundary
-    // correction if the date is more than 9 months from the show's start date.
-    const rawValue = row[column];
-    if (rawValue) {
-        let parsed = parseDate(rawValue, true, row.Year);
-        if (parsed) {
-            const sStart = parseDate(row['S. Start'], true, row.Year);
-            if (sStart) {
-                const diffMs = parsed - sStart;
-                const NINE_MONTHS_MS = 9 * 30 * 24 * 60 * 60 * 1000;
-                if (diffMs > NINE_MONTHS_MS) {
-                    // Date is more than 9 months after show start — move back a year
-                    const corrected = new Date(parsed);
-                    corrected.setFullYear(corrected.getFullYear() - 1);
-                    parsed = corrected;
-                } else if (diffMs < -NINE_MONTHS_MS) {
-                    // Date is more than 9 months before show start — move forward a year
-                    const corrected = new Date(parsed);
-                    corrected.setFullYear(corrected.getFullYear() + 1);
-                    parsed = corrected;
-                }
-            }
-            return parsed;
-        }
-    }
+    // Generic date column, in the show's year
+    const parsed = scheduleRowDate(row, column);
+    if (parsed) return parsed;
 
     // Column is empty or unparseable — fall back to a show boundary estimate
     // so rows without this field are not silently excluded.
@@ -1556,50 +1534,16 @@ async function _resolveReturnDate(deps, identifier, overrides, visited) {
  * @private
  */
 function _calculateReturnDate(row, shipDate = null) {
-    const year = row.Year;
-    
-    // Try actual received date first
-    let ret = parseDate(row['Recieved'], true, year);
-    if (ret) {
-        const sEnd = parseDate(row['S. End'], true, year) || parseDate(row['S. Start'], true, year);
-        const NINE_MONTHS_MS = 9 * 30 * 24 * 60 * 60 * 1000;
-        if (sEnd && ret <= sEnd && (sEnd - ret) > NINE_MONTHS_MS) {
-            const retNextYear = new Date(ret);
-            retNextYear.setFullYear(ret.getFullYear() + 1);
-            ret = retNextYear;
-        }
-        return ret;
+    // The received date, else S. Dismantle + 7, S. End + 14 or S. Start + 21 days, each in the
+    // show's year (scheduleRowDate); last, the ship date + 30 days
+    const ret = scheduleRowDate(row, 'Recieved');
+    if (ret) return ret;
+    const fallbacks = [['S. Dismantle', 7], ['S. End', 14], ['S. Start', 21]];
+    for (const [column, days] of fallbacks) {
+        const date = scheduleRowDate(row, column);
+        if (date) return new Date(date.getTime() + days * 86400000);
     }
-    
-    // Fallback 1: S. Dismantle + 7 days
-    const sDismantle = parseDate(row['S. Dismantle'], true, year);
-    if (sDismantle) {
-        return new Date(sDismantle.getTime() + 7 * 86400000);
-    }
-
-    // Fallback 2: S. End + 14 days
-    const sEnd = parseDate(row['S. End'], true, year);
-    if (sEnd) {
-        ret = new Date(sEnd.getTime() + 14 * 86400000);
-        return ret;
-    }
-    
-    // Fallback 3: S. Start + 21 days
-    const sStart = parseDate(row['S. Start'], true, year);
-    if (sStart) {
-        ret = new Date(sStart.getTime() + 21 * 86400000);
-        // Return date is naturally after show start, so calculated year is correct
-        return ret;
-    }
-    
-    // Fallback 4: Ship date + 30 days
-    if (shipDate) {
-        ret = new Date(shipDate.getTime() + 30 * 86400000);
-        // Return date is naturally after ship date, so calculated year is correct
-        return ret;
-    }
-    
-    return null;
+    return shipDate ? new Date(shipDate.getTime() + 30 * 86400000) : null;
 }
 
 function _splitAbbreviations(value) {
@@ -1824,7 +1768,7 @@ function _withFullYearDates(row) {
     const sStart = parseDate(copy['S. Start'], true, copy.Year);
     if (sStart) copy['S. Start'] = toUSDateString(sStart);
 
-    const sEnd = parseDate(copy['S. End'], true, copy.Year);
+    const sEnd = scheduleRowDate(copy, 'S. End');
     if (sEnd) copy['S. End'] = toUSDateString(sEnd);
 
     const correctedReturn = _calculateReturnDate(copy, correctedShip);
