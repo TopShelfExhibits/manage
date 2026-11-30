@@ -1,81 +1,19 @@
-# Caching Tab — Structure and Write Rules
+# Caching, Connection and Persisted Results
 
-## Tab location
+How cached sheet data stays current across sessions (the Caching tab and the spreadsheet watch), how the connection state works, and the results saved to `CACHE/Analytics`.
 
-Spreadsheet: `CACHE` (`window.ENDPOINT_IDS.CACHE` or the sheet id: `1lq3caE7Vjzit38ilGd9gLQd9F7W3X3pNIGLzbOB45aw`)
-Tab name: `Caching`
+## The Caching tab
 
-## Table layout
+`CACHE` spreadsheet, `Caching` tab: headers `Key | Timestamp`, then one row per changed source, in no fixed order.
 
-| A (Key)                                    | B (Timestamp)              |
-| ------------------------------------------ | -------------------------- |
+| A (Key) | B (Timestamp) |
+| --- | --- |
 | `database:getData:"PACK_LISTS","NAB 2025"` | `2026-05-14T18:30:00.000Z` |
-| `database:getData:"INVENTORY","Sheet1"`    | `2026-05-14T19:00:00.000Z` |
+| `database:getTabs:"PACK_LISTS"` | `2026-05-14T19:00:00.000Z` |
 
-- **Row 1**: Headers — `Key`, `Timestamp`
-- **Row 2+**: One row per cache prefix, no fixed order
-
-## Key format
-
-Keys are produced by serializing the first two call arguments with `JSON.stringify`, stripping the outer `[` and `]`, then prefixing with namespace and method name:
-
-```js
-const argsString = JSON.stringify([tableId, tabName]).replace(/^\[|\]$/g, "");
-const key = `${namespace}:${methodName}:${argsString}`;
-```
-
-Only `database:getData` entries for non-`CACHE` tables are written here. The resulting format is:
-
-```
-database:getData:"TABLE_ID","TAB_NAME"
-```
-
-Because `JSON.stringify` double-quotes strings, the TABLE_ID and TAB_NAME are always wrapped in `"`. Example:
-
-```
-database:getData:"PACK_LISTS","NAB 2025"
-```
-
-### Valid TABLE_IDs
-
-| TABLE_ID     | Spreadsheet                     |
-| ------------ | ------------------------------- |
-| `INVENTORY`  | Inventory spreadsheet           |
-| `PACK_LISTS` | Pack lists spreadsheet          |
-| `PROD_SCHED` | Production schedule spreadsheet |
-
-`CACHE` is explicitly excluded — no cache timestamps are written for CACHE table reads.
-
-### TAB_NAME
-
-The tab name is the exact Google Sheets tab title within the spreadsheet (e.g. `"NAB 2025"`, `"Sheet1"`). Tab names are case-sensitive and must match exactly as they appear in the sheet.
-
-## getTabs key format
-
-`database:getTabs` entries use only the TABLE_ID — there is no tab name argument:
-
-```js
-const argsString = JSON.stringify([tableId]).replace(/^\[|\]$/g, "");
-const key = `database:getTabs:${argsString}`;
-```
-
-Resulting format:
-
-```
-database:getTabs:"TABLE_ID"
-```
-
-Example:
-
-```
-database:getTabs:"PACK_LISTS"
-```
-
-This entry is written when `createTab` is called. Other sessions whose poller detects a newer timestamp will invalidate their `database:getTabs:"TABLE_ID"` cache entries and refetch the tab list.
-
-## Timestamp format
-
-ISO 8601 string from `new Date().toISOString()`. Example: `2026-05-14T18:30:00.000Z`
+- **Keys** are cache key prefixes: `namespace:method:` plus the arguments as `JSON.stringify([...])` without the brackets. `database:getData:"TABLE_ID","TAB_NAME"` names a tab (exact title, case-sensitive); `database:getTabs:"TABLE_ID"` a spreadsheet's tab list (written by `createTab`); `app_utils:getLocksData` the locks.
+- Tables: `INVENTORY`, `PACK_LISTS`, `PROD_SCHED`. Reads of `CACHE` tabs are not stamped.
+- **Timestamps** are ISO 8601 (`toISOString()`).
 
 ## Write rules
 
@@ -135,12 +73,12 @@ Set up at the bottom of `database.js` (`watchSpreadsheets`) and run by the polle
 
 - **No answer.** A failed fetch (a `TypeError` with one of the browsers' fetch messages), the API library's code -1 and a timeout (90 s; none for uploads) are all `classifyError` 'network'. Any other `TypeError` is a bug in the code: 'other', thrown at once without a retry, and never counted toward unreachable. A request with no answer is retried once with backoff, unless Google is already unreachable or the request may have landed and must not run twice. Those pass `{ once: true }`: appends, row deletes, the truncate after a whole-tab write, tab copies, new tabs and uploads.
 - **Not cached.** A cached method's result isn't stored when any request went unanswered while it ran (`networkState.noAnswers`). Code that turns a failed read into an empty answer would otherwise cache that answer, since sheet data never expires. `getLocksData` rethrows instead: an empty answer would read as "nothing is locked".
-- **Edits wait, never revert.** Instant edits stay queued and are written on reconnecting (`cellEdits.js`). A lock request with no answer keeps the edit and asks again once connected (`sheetLockMixin.js`). A save with no answer keeps its edits; its error clears on reconnecting, and the store isn't flagged as changed elsewhere. A reload with no answer keeps the rows already loaded.
+- **Edits wait, never revert.** Instant edits stay queued and are written on reconnecting (`cellEdits.js`). A lock request with no answer keeps the edit and asks again once connected (`editLock.js`). A save with no answer keeps its edits; its error clears on reconnecting, and the store isn't flagged as changed elsewhere. A reload with no answer keeps the rows already loaded.
 - **A blocked change is not an outage.** Cached values are frozen (`CacheManager.set`), so code that changes one throws where it does (`classifyError` 'integrity'), and the value stays as read. It is never retried, never held for the connection and never shown as "Can't reach Google". `reportIntegrityError` announces it once, and the app banner offers Refresh Now: it backs up unsaved table edits and reloads the page, which drops every cache. While Google is unreachable the button waits for the connection, because a reload without one would leave a blank page. One inside a write (a mutation-list method, a store save, a lock) turns data writes off until the refresh (`assertAppCurrent`: `DATA_INTEGRITY`); bookkeeping writes such as backups still run. A lock request that hits one keeps the edit unsaved for the refresh. An instant edit is reverted, as it is for an out-of-date session, with the reason in its message: instant edits have no backup to carry them through a reload.
 - **Backups in the browser.** Besides the outage, a backup goes to localStorage when the tab closes (`pagehide`) with edits the sheet's backup doesn't hold, and when a backup write fails. Restoring takes the newer of the browser's and the sheet's backup. A backup to the sheet, a save or a discard removes it.
 - **Trying it locally.** `FakeGoogleSheetsService.network` takes the fake Google away (`down: true`) or slows it (`latencyMs`).
 
-# Analytics Tab: Persisted Results
+## Persisted results (the Analytics tab)
 
 Some cached API results take long enough to compute that a new session should start from the last saved copy. A method opts in through `wrapMethods`' last argument, `persistentMethods` (see the bottom of `api.js`). The persisted methods are `getInventoryShortageAlerts`, `getItemThumbnails` (item thumbnails for report pages; it reads every inventory tab), and `getInventoryProjection` with `getInventoryProjectionBasis` and `getInventoryProjectionMonths` (the inventory projection report: the items likely to run short, one entry per category and selected proposal; what the projection learned from, and its months in words, one each per category; the model is in `utils/inventory-projection.js`), and `getExpectedWork` (the expected work report: hours by work category and month, from the same shows, `getProjectionShows`, less the work the schedule's Elev, Panels and Setups boxes mark done, read through the cutoff method `ProductionUtils.getShowWorkDone`; the model is in `utils/work-projection.js`).
 
@@ -172,6 +110,12 @@ Reads and writes use `GoogleSheetsService` directly, in `application-utils.js` (
 
 `helpers.js` is the one source of "now" (`currentDate`, `todayISOString`, `startOfTodayMs`, `offsetToISO`), and it uses the browser's local calendar. Cached functions whose results depend on today read it with `deps.call(ApplicationUtils.getToday)`. `checkDateRollover` runs every minute; when the local date changes, it invalidates `getToday`. The invalidation cascades to every result computed from today, and their reactive stores reload. Tests pin the date with `setTestToday`.
 
+## Schedule dates and the year boundary
+
+Every Schedule date but S. Start is read through `scheduleRowDate(row, column)` (`data_management/utils/ship-date.js`). An M/D date takes the Year column; the date then goes through `alignYear` (`helpers.js`), which moves it a year toward S. Start when it is more than nine months away, in either direction. The ship estimate, the return date, `normalizeEndDate` and the date filters' generic columns all use it. S. Start is read as written.
+
+Both directions matter. A December ship date for a January show (M/D with the show's Year) moves back. Sheets fills in the year a date is typed in, so "1/7" typed in November 2026 for a January 2027 show is stored as 1/7/2026 and moves forward. Tests: YEAR BOUNDARY DATES.
+
 ## Shortage alerts
 
 - **Preference.** `InventoryShortageAlertDays` sets how many days ahead the alerts look. Missing or `0` turns the alerts off.
@@ -189,8 +133,3 @@ Reads and writes use `GoogleSheetsService` directly, in `application-utils.js` (
   - Description matching compares a variant line with its variant's description and a base line with the base description. A variant the description doesn't declare gets an "Undeclared variant" card in place of the mismatch alert.
   - The pack list's variant check (`checkVariantLevel`) compares the demand of this and the overlapping shows with the declared count. Counts and QTY are read as of the show's ship date. A shortage is red. A base line whose unmodified pieces (QTY less the variant counts) run short gets a soft orange card.
   - The inventory description cell shows a card per declared variant (`itemVariantCards`). Its hover text and modal show the variant's description. A family with a real letter variant item (`itemVariantFamilies`) gets one red "Variants off" card instead, since its variant lines don't count.
-
-## Live data to add before deploying
-
-1. A `CACHE/Analytics` tab with the headers `Key | SavedAt | Sources | Value | Version` in row 1 (the first save adds `Version` to an older tab).
-2. A `CACHE/Preferences` row: ID `InventoryShortageAlertDays`, Name `Shortage Alert Days`, Description `days ahead the inventory shortage alerts look; 0 turns them off`, Page `inventory*`, Type `integer`, Value set to the number of days (for example `60`).

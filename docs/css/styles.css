@@ -16,9 +16,16 @@ body, #app {
     position: fixed;
 }
 
-/* Hide print-only elements on screen */
-.print-header,
-.print-footer {
+/* The print frame (containerComponent.js) lays out as if it weren't there; its heading row (the
+   print header) shows only when printing (see @media print). Not `all: unset`: Chrome then
+   repeats no header. */
+.print-frame,
+.print-frame > tbody,
+.print-frame > * > tr,
+.print-frame > * > tr > .print-frame-cell {
+    display: contents;
+}
+.print-frame > thead {
     display: none;
 }
 
@@ -189,7 +196,7 @@ div#app-content.dashboard {
 
 /* The page's messages (sign in, no cards), and the bare notices card's "No notices" in its cell */
 div#app-content > div.empty-message,
-.container.dashboard-card.bare > .content > .empty-message {
+.container.dashboard-card.bare .container-content > .empty-message {
     color: var(--color-gray-bg-transparent);
     text-align: center;
     align-content: center;
@@ -302,13 +309,13 @@ div#app-content > div.empty-message,
     flex-direction: column;
 }
 
-.container.dashboard-card > .content {
+.container.dashboard-card .container-content {
     flex: 1;
     min-height: 0;
     overflow: auto;
 }
 /* The content scrolls instead of squeezing its children */
-.container.dashboard-card > .content > * {
+.container.dashboard-card .container-content > * {
     flex-shrink: 0;
 }
 /* A bare card (the notices card): no box, its content (the banners) straight in its cell */
@@ -317,7 +324,7 @@ div#app-content > div.empty-message,
     box-shadow: none;
     border-radius: 0;
 }
-.container.dashboard-card.bare > .content {
+.container.dashboard-card.bare .container-content {
     padding: 0;
 }
 
@@ -343,7 +350,7 @@ div#app-content > div.empty-message,
 .dashboard-cell.miniature > .container.dashboard-card > .container-header .button-group {
     display: none;
 }
-.dashboard-cell.miniature > .container.dashboard-card > .content {
+.dashboard-cell.miniature > .container.dashboard-card .container-content {
     position: absolute;
     top: var(--mini-header-height);
     left: 0;
@@ -486,7 +493,7 @@ div#app-content.dashboard.arranging {
     padding-bottom: calc(var(--control-height) + var(--padding-md) * 3);
 }
 /* Card content is blurred while arranging: the header and the handles stay sharp */
-.dashboard-cell.arranging > .container > .content {
+.dashboard-cell.arranging > .container .container-content {
     filter: blur(2px);
 }
 .dashboard-arrange-bar {
@@ -860,7 +867,7 @@ button.view-select-menu {
     padding: 0 0.25rem;
     background-color: var(--background-color);
     color: var(--color-text);
-    border: 1px solid var(--color-gray);
+    border: 1px solid var(--color-border);
     box-shadow: none;
 }
 button.view-select-menu:hover {
@@ -1366,7 +1373,8 @@ tr:hover + .column-button.between-rows, .column-button.between-rows:has(+ tr:hov
 table:not(.editing) tr td:has(.table-wrapper) {
     padding: 0;
 }
-table tr:not(:first-child) thead, table tr thead {
+/* Nested tables (pack list items) show no heading row of their own; the print frame isn't one */
+table:not(.print-frame) tr thead {
     display: none;
 }
 table.editing tr:first-child td:has(.table-wrapper) {
@@ -1467,7 +1475,7 @@ tr.selected > td.row-drag-handle::before {
 }
 
 html:not(.row-dragging) table:has(.selected):not(:has(table .selected)) > tbody > tr:not(.selected) > td.row-drag-handle::before,
-html:not(.row-dragging) table:has(table .selected) tr tbody > tr:not(.selected) > td.row-drag-handle::before {
+html:not(.row-dragging) table:not(.print-frame):has(table .selected) tr tbody > tr:not(.selected) > td.row-drag-handle::before {
     font-size: 1.2rem;
     content: "☐";
 }
@@ -2865,7 +2873,7 @@ td .cell-button-list > .card {
     
     /* Larger unselected checkboxes */
     html:not(.row-dragging) table:has(.selected):not(:has(table .selected)) > tbody > tr:not(.selected) > td.row-drag-handle::before,
-    html:not(.row-dragging) table:has(table .selected) tr tbody > tr:not(.selected) > td.row-drag-handle::before {
+    html:not(.row-dragging) table:not(.print-frame):has(table .selected) tr tbody > tr:not(.selected) > td.row-drag-handle::before {
         font-size: 1.4rem;
     }
     
@@ -2944,159 +2952,163 @@ td .cell-button-list > .card {
 
 
 
+/* ── Print ─────────────────────────────────────────────────────────────────────
+   Every page prints the same way, however printing starts (the page's Print action, Ctrl+P, the
+   browser menu): utils/printing.js turns on views' print variants, and these rules lay the page
+   out for paper. The page container is a table whose heading row is its print header, so the
+   header repeats at the top of every page and the browser leaves room for it. Colours come from
+   the light palette (theme.css keeps dark mode to the screen). */
 @media print {
-    /* Button lists in cells print as left-aligned lines of text, one per line */
+    @page {
+        size: auto;
+        margin: 0.4in 0.35in;
+    }
+
+    /* The page flows onto paper: no fixed, scrolling or boxed app shell */
+    html, body, #app {
+        --background-color: white;
+        background: white !important;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+        font-size: 10pt;
+    }
+    body, #app, div#app-content, .container, .container-content, .table-wrapper {
+        position: static !important;
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        background: white !important;
+    }
+    /* No size containers: a size container's content adds no height, so it would print one page */
+    div#app-content, .container {
+        container-type: normal !important;
+    }
+    * {
+        box-shadow: none !important;
+        text-shadow: none !important;
+        transition: none !important;
+        animation: none !important;
+    }
+
+    /* App chrome and controls never print */
+    header, footer, .modal-overlay, .banner-notifications-container, .banner-notifications-bubble,
+    .container-header, .content-header, .sticky-header-wrapper, .sticky-header,
+    .content-footer, .column-button, button,
+    tfoot:has(.new-row-button), th.details-header, td.details-cell, tr.details-row-container {
+        display: none !important;
+    }
+    /* An empty result still says so */
+    .content-footer:has(> .empty-message) {
+        display: block !important;
+        background: none !important;
+        border: none !important;
+    }
+    .content-footer:has(> .empty-message) > :not(.empty-message) {
+        display: none !important;
+    }
+    /* Buttons inside table cells print as their text; button lists as one line each */
+    td button, th button {
+        display: inline !important;
+        background: none !important;
+        border: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        color: inherit !important;
+        font: inherit !important;
+        text-decoration: none !important;
+    }
     td .cell-button-list > button {
         display: block !important;
         width: 100% !important;
         text-align: left !important;
     }
 
-    /* Set page margins to allow space for browser headers/footers */
-    @page {
-        margin-top: .125in;    /* Space for browser header + our header */
-        margin-bottom: 0.5in;  /* Space for browser footer */
-        margin-left: 0.25in;
-        margin-right: 0.25in;
-        size: auto;
+    /* The page header: the print frame's heading row, repeated on every page */
+    .print-frame {
+        display: table !important;
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        overflow: visible;
+        background: none;
     }
-    
-    /* Print-only header */
-    .print-header {
-        display: block;
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: .85in;
-        padding: .05in 0 .05in 0;
-        margin: 0;
-        box-sizing: border-box;
-        z-index:9999;
+    .print-frame > thead {
+        display: table-header-group !important;
     }
-    
-    .print-header .print-logo {
-        height: .75in;
+    .print-frame > tbody {
+        display: table-row-group !important;
+    }
+    .print-frame > * > tr {
+        display: table-row !important;
+    }
+    .print-frame > * > tr > .print-frame-cell {
+        display: table-cell !important;
+        vertical-align: top;
+    }
+    .print-page-header {
+        display: flex;
+        align-items: center;
+        gap: 0.2in;
+        padding-bottom: 0.08in;
+        margin-bottom: 0.12in;
+        border-bottom: 1pt solid var(--color-border);
+    }
+    .print-logo {
+        height: 0.55in;
         width: auto;
-        display: inline-block;
-        vertical-align: middle;
+    }
+    .print-title {
+        flex: 1;
+    }
+    .print-title h1 {
+        margin: 0;
+        font-size: 15pt;
+    }
+    .print-title p, .print-date {
+        margin: 0;
+        font-size: 9pt;
+        color: var(--color-text-light);
     }
 
-    .print-header h1 {
-        display: inline-block;
-        vertical-align: middle;
-        margin: 0 0 0 .25in;
-        font-size: 22pt;
+    /* Tables: column headings repeat on every page; rows don't split across pages */
+    thead {
+        display: table-header-group;
     }
-
-    .print-header h1 strong {
-        font-family: "Arial Black", sans-serif;
-        font-weight: 800;
+    tr, .calendar-week, .card {
+        break-inside: avoid;
     }
-
-    .page-number {
-        position: fixed;
-        top: 0;
-        right: 0;
-        padding: 3pt;
-        text-align: right;
-        z-index: 9999;
-    }
-    
-    /* Page numbering - will show "Page X of Y" where supported, "Page X" elsewhere */
-    /*@supports (content: counter(page)) {
-        .page-number::before {
-            content: "Page " counter(page);
-            font-size: 10pt;
-            color: black !important;
-        }
-    }
-    */
-    /* Add total pages where supported (Chromium-based browsers with print extensions) */
-    /*@supports (content: counter(pages)) {
-        .page-number::before {
-            content: "Page " counter(page) " of " counter(pages);
-        }
-    }*/
-
-    p, h1, h2, h3, h4, h5, h6, td, th, span, li, label {
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact; /* Non-Webkit Browsers */
-
-        color: black !important;
-        font-size: 10pt !important;
-    }
-    
-    button, header, footer, .sticky-header-wrapper, .sticky-header, .content-header, .content-footer, .container:has(.print-header) .container-header, .banner-notifications-container, .banner-notifications-bubble, .column-button {
-        display: none !important;
-        opacity: 0 !important;
-    }
-    
-    /* Render table cell buttons as plain text in print */
-    td button, th button {
-        display: inline !important;
-        opacity: 1 !important;
-        background: none !important;
-        border: none !important;
-        box-shadow: none !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        color: black !important;
-        font-size: 10pt !important;
-        text-decoration: none !important;
-        cursor: default !important;
-        font-weight: normal !important;
-    }
-    
-    /* Hide entire details column and details rows */
-    th.details-header,
-    td.details-cell,
-    td button.details-toggle,
-    tr.details-row-container {
-        display: none !important;
-    }
-
-    body,
-    footer,
-    header,
-    table,
-    #app,
-    div#app-content, 
-    .container,
-    .container-header,
-    .content {  
-        position: relative !important;
-        width: 100% !important;
-        max-height: 100% !important;
-        overflow: visible !important;
-        page-break-inside: auto !important;
-        box-shadow: none !important;
-        border: none !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        box-sizing: border-box;
-    }
-
-
-    table thead th div span {
-        color: white !important;
-        font-size: 10pt !important;
-        font-weight: 600 !important;
-    }
-    table thead::before {
-        /*this should be a padding element sufficient for the height of the packlist header component*/
-        content: "";
-        display: block;
-        height: 0;
-        height: 1in;
-    }
-    th {
-        box-shadow: 0 -200px var(--color-gray) inset !important;
+    /* …except the print frame's row, which holds the whole page */
+    .print-frame > tbody > tr {
+        break-inside: auto;
     }
     td, th {
-        padding: 1pt;
+        padding: 1pt 3pt;
     }
-    
+
+    /* Calendar: plain blocks that break between weeks (a flex column with overflow hidden can't
+       break in Firefox); weeks only as tall as their shows */
+    .calendar-container, .calendar-weeks-container {
+        display: block !important;
+        overflow: visible !important;
+    }
+    .calendar-lane-padding, .calendar-chip .chip-actions {
+        display: none !important;
+    }
+
+    /* Charts: scaled to the page (Chart.js sizes the canvas for the screen) */
+    canvas {
+        max-width: 100% !important;
+        height: auto !important;
+    }
+
+    /* Pack lists: crates separated, their item rows kept whole */
     .packlist-crates {
         border-collapse: separate !important;
         border-spacing: 0 !important;
@@ -3108,12 +3120,8 @@ td .cell-button-list > .card {
     .packlist-crates table tr:first-child td {
         border-top: none;
     }
-
     .packlist-crates table tr:last-child td {
         border-bottom: none;
-    }
-    .items-table tr {
-        page-break-inside: avoid;
     }
 }
 

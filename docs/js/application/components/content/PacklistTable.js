@@ -1,5 +1,6 @@
 import { html, TableComponent, Requests, getReactiveStore, NavigationRegistry, createAnalysisConfig, invalidateCache, Priority, undoRegistry, isMarkedForDeletion, readRowMetadata, writeRowMetadata, statusColor, severityColor, SEVERITY, getInventoryTabList, INVENTORY_TAB_PREFERENCES } from '../../index.js';
 import { resolveView } from '../../utils/views/resolveView.js';
+import { printState } from '../../utils/printing.js';
 import { InventorySelectorModal } from './InventorySelectorModal.js';
 import { escapeHtml } from '../../utils/views/fieldFormat.js';
 import { editLockMixin } from '../../utils/editLock.js';
@@ -173,7 +174,6 @@ export const PacklistTable = {
     data() {
         return {
             packlistTableStore: null,
-            isPrinting: false,
             databaseItemHeaders: null,
             NavigationRegistry,
             PIECE_NUMBER,
@@ -188,7 +188,7 @@ itemGroupVisibilityOverride: null,
         // Items view resolved once (print variant while printing); shared by all crates
         itemsResolved() {
             const fields = this.itemHeaders.map(key => ({ key, label: key, editable: ITEM_EDITABLE.includes(key) }));
-            return resolveView(fields, PACKLIST_ITEMS_VIEW, { print: this.isPrinting, editMode: this.tableEditMode });
+            return resolveView(fields, PACKLIST_ITEMS_VIEW, { print: printState.active, editMode: this.tableEditMode });
         },
         tableEditMode() {
             return this.editMode ? 'batch' : 'none';
@@ -293,8 +293,8 @@ itemGroupVisibilityOverride: null,
                     message: `Error: ${this.error}`,
                     visible: !!this.error
                 },
-                { ...this.editBanner, visible: this.editBanner.visible && !this.isPrinting },
-{
+                this.editBanner,
+                {
                     key: 'conflict',
                     severity: SEVERITY.critical,
                     message: 'Another session changed this data while you have unsaved edits. Save to keep your changes or discard them.',
@@ -1117,24 +1117,6 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
             this.$emit('navigate-to-path', NavigationRegistry.buildPath(`inventory/${tabName.toLowerCase()}`, { searchTerm: itemNumber }));
         },
 
-        async handlePrint() {
-            //if not on the packlist page, navigate to the packlist page first
-            this.$emit('navigate-to-path', this.containerPath);
-
-            // The items view's print variant shows Pack and Check while printing
-            this.isPrinting = true;
-
-            // Wait for DOM update
-            await this.$nextTick();
-            
-            // Print
-            window.print();
-            
-            // Back to the screen view after printing
-            setTimeout(() => {
-                this.isPrinting = false;
-            }, 100);
-        },
         handleRowOptions(selectedRows) {
             // Show modal with custom options for selected rows
             this.$modal.custom(RowOptionsMenuComponent, {
@@ -1187,13 +1169,6 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
     },
     template: html`
         <slot>
-            <!-- Print-only Header -->
-            <div class="print-header">
-                <img src="assets/logo.png" alt="Top Shelf Exhibits Logo" class="print-logo" />
-                <h1>Pack List: <strong>{{ tabName }}</strong></h1>
-                <span class="page-number"></span>
-            </div>
-
 
 
             <!-- Main Packlist View -->
@@ -1257,11 +1232,7 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                                 </button>
                             </template>
                             <button @click="() => tabName ? $emit('navigate-to-path', 'packlist/' + tabName + '/details') : null" class="button-symbol" title="View Packlist Details">☷</button>
-
-                            <button v-if="!editMode" @click="handlePrint" :disabled="isLoading || isAnalyzing" class="button-symbol white" title="Print Packlist">
-                                <span class="material-symbols-outlined">print</span>
-                            </button>
-</div>
+                        </div>
                     </template>
                     <template #cell="{ row, rowIndex, field: column, onInnerTableDirty }">
                         <template v-if="column && column.key === PIECE_NUMBER">

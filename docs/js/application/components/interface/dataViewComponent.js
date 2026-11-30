@@ -3,6 +3,7 @@ import { resolveView, resolveAction, pickView, withRegistryDefaults, devWarn } f
 import { searchWords, makeHighlighter } from '../../utils/views/searchMatch.js';
 import { formatText } from '../../utils/views/fieldFormat.js';
 import { useContainerSize } from '../../utils/useContainerSize.js';
+import { printState } from '../../utils/printing.js';
 import { RowDetailsModal } from './rowDetailsComponent.js';
 import { useInstantEdits, INSTANT_WRITE_DELAY_MS } from '../../utils/cellEdits.js';
 
@@ -29,7 +30,6 @@ const REMOVED_PRESENTATION_PROPS = [
  *   decorations(row, key) → Card[] with decorationKeys (the keys the page decorates)
  *   editMode   'none' | 'batch' | 'instant'
  *   patches    ViewPatch[] (customization input, e.g. a page that searches by hiding rows)
- *   printing   applies the view's print variant
  *   bucket*    hooks for bucket cards (cards.bucketBy)
  *
  * DataView picks the view (?view=, legacy ?layout=, registry default; a fixed `viewId` for modals),
@@ -64,7 +64,6 @@ export const DataView = {
         decorations: { type: Function, default: null },
         decorationKeys: { type: Array, default: () => [] },
         editMode: { type: String, default: 'none' },
-        printing: { type: Boolean, default: false },
         patches: { type: Array, default: () => [] },
         detailsTitle: { type: Function, default: null },
         // Instant edit mode
@@ -118,7 +117,8 @@ export const DataView = {
             return this._containerSize ? this._containerSize.tier.value : 'wide';
         },
         resolved() {
-            const opts = { size: this.size, print: this.printing, patches: this.patches, editMode: this.editMode, theme: this.registry?.theme || '' };
+            // While the browser prints, the view's print variant applies (utils/printing.js)
+            const opts = { size: this.size, print: printState.active, patches: this.patches, editMode: this.editMode, theme: this.registry?.theme || '' };
             const r = resolveView(this.fields, withRegistryDefaults(this.registry, this.activeView), opts);
             if (r.invalid) {
                 // A view whose calendar or chart fields are missing falls back to the default view

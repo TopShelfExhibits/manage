@@ -1,8 +1,6 @@
-# Inventory Proposals — Plan
+# Inventory Proposals
 
-**Status:** Implemented on `history-tools`, October 28, 2026.
-
-**Goal:** let users collect proposed inventory changes ("buy 8 more chairs, rename this table") without touching real inventory, review them on a dedicated page, and commit them later through the normal inventory save.
+Proposals let users collect proposed inventory changes ("buy 8 more chairs, rename this table") without touching real inventory, review them on a dedicated page, and commit them later through the normal inventory save.
 
 ---
 
@@ -69,9 +67,7 @@ The inventory overview table and the category cards show a **View Proposals** bu
 - `inventory/proposals` — cards grid, one card per proposal (active first, committed gray at the end). An active proposal with unsaved edits (in this session's open store, or in the user's autosave backup) shows **Unsaved changes** and a green **Save** card, as category cards do. Save (`saveProposalEdits`) takes the proposal lock, saves the store and releases the lock (its page, which would release it, isn't open).
 - `inventory/proposals/<slug>` — the proposal page. `<slug>` is the lowercase name with non-alphanumerics as `-`.
 
-`InventoryContent` (which hosts both pages) registers the `proposals` route and one child route per proposal from the shared proposal list, so breadcrumbs and deep links work. A category tab named PROPOSALS would get no route of its own.
-
-The pages were reports first (`reports/inventory-proposals`). Links, browser history and stored dashboard cards to that path open the new one (`redirectPath`, `urlRouter.js`); an old address in the browser is replaced.
+`InventoryContent` (which hosts both pages) registers the `proposals` route and one child route per proposal from the shared proposal list, so breadcrumbs and deep links work. A category tab named PROPOSALS would get no route of its own. The old `reports/inventory-proposals` path redirects here.
 
 ### Inventory projection
 

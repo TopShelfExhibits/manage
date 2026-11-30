@@ -1,6 +1,6 @@
 # Authentication
 
-How sign-in works, how to set up the sign-in service, and what protects what. Built on the `auth-apps-script` branch (2026-11-10), and unified into `js/auth/` on 2026-11-16. It replaces the 2026-11-05 audit, summarized at the end.
+How sign-in works, how to set up the sign-in service, and what protects what.
 
 ---
 
@@ -74,7 +74,7 @@ How sign-in works, how to set up the sign-in service, and what protects what. Bu
 
 ## Sign-in service setup
 
-The service is a Google Apps Script web app. It holds the OAuth client secret and each account's refresh token in its Script Properties, and hands the app new access tokens. The app needs it: deploy the service and set `AUTH_BROKER_URL` before this branch goes live, or nobody can sign in.
+The service is a Google Apps Script web app. It holds the OAuth client secret and each account's refresh token in its Script Properties, and hands the app new access tokens. Without it, and `AUTH_BROKER_URL` pointing at it, nobody can sign in.
 
 ### 1. Google Cloud Console (the project that owns the app's OAuth client)
 
@@ -110,12 +110,7 @@ The account that owns the script runs every request. If it is suspended or delet
 
 **Turning it off:** not possible without losing sign-in: the app has no sign-in without the service. To stop every session, run `endAllSessions` (see Security).
 
-### First use after the switch
-
-- A token from before keeps working until it expires. Then the banner asks the user to sign in once, in a popup.
-- A user whose token already expired sees the sign-in page and redirects once.
-- A device's first sign-in through the service asks Google for consent (`prompt=consent`, flagged by `auth_service_used`). Google gives a refresh token only with consent, and accounts that signed in with the popup before hold a grant without offline access. Without consent up front, the first sign-in would come back with no refresh token and redirect a second time. Later sign-ins on that device skip the permissions page.
-- Signed out, the page shows one "Sign in" card with a Log in button.
+A device's first sign-in through the service asks Google for consent (`prompt=consent`, flagged by `auth_service_used`), because Google gives a refresh token only with consent. Later sign-ins on that device skip the permissions page.
 
 ---
 
@@ -198,7 +193,7 @@ The app reads the company Dropbox project folder through the sign-in service. Th
 ## Tests
 
 - **AUTH group** in `tests/tests.js` (13 tests): the real `AuthSession` over `FakeSignInService` and `FakeSignInWindow`. Covered: signed-out requests, sign-in (one window), sign-in while a session is held (no window), silent renewal, one shared renewal, 401 handling, an ended session (needs-user, no window, the poller pauses), renew, an unreachable service and "Try again", `classifyError`, and sign-out.
-- **Not covered by the suite:** the real `SignInService.js` (HTTP, timeout, retry), `SignInWindow.js` (PKCE URL, the popup and redirect relay), other-tab pickup, and `Code.gs`. They were checked on 2026-11-10 against stand-ins for `fetch` and the Apps Script services, before they were split out of `GoogleSheetsAuth.js` on 2026-11-16; the split kept their code as it was.
+- **Not covered by the suite:** the real `SignInService.js` (HTTP, timeout, retry), `SignInWindow.js` (PKCE URL, the popup and redirect relay), other-tab pickup, and `Code.gs`, which were checked by hand against stand-ins for `fetch` and the Apps Script services.
 - **DROPBOX group** (`FakeDropboxFiles`): output PDFs grouped by subfolder, folder matching through the index (strict, with near-name and year decoys), a missing OUTPUT or project folder, three batched and cached requests a show, the schedule's read-ahead, fresh links, no Dropbox connected, and no answer. `Code.gs`'s Dropbox actions were checked on 2026-11-13 against stand-ins for Google's tokeninfo and the Dropbox API. Covered: the token and account checks, the scope refusal, the namespace pin, path refusal, paging, the change watch (cursor before listing, changes deduplicated, reset), access-token renewal and disconnecting. The real `DropboxFiles.js`, and whether Dropbox's temporary links allow the `blob:` fetch (it falls back to opening the link), wait for the deployed site.
 
 **After deploying with the service:**
@@ -212,30 +207,4 @@ The app reads the company Dropbox project folder through the sign-in service. Th
 - [ ] Dropbox: a show's details list its OUTPUT PDFs, and one opens in a new tab in the browser's PDF viewer, not as a download.
 - [ ] Dropbox: the service's log names who opened the file, with no link or token in it.
 
----
-
-## Background: the 2026-11-05 audit
-
-- **The flashing popup.** `GoogleSheetsAuth.checkAuth()` ran a "silent" refresh when the token had expired. That refresh opens a Google popup, and every Sheets call, auto-save and the poller called it, so popups opened without a click. In hidden tabs they took focus from other applications.
-- **Auth was handled in about twelve places:**
-  - five different auth-error tests;
-  - a PriorityQueue 401/403 handler;
-  - a click hijacked at 55 minutes;
-  - an expiry timer;
-  - a "Session Expired" modal whose dismissal logged out and reloaded, losing edits;
-  - a 4-second "popup blocked?" modal that cancelled sign-ins still in progress.
-- **The fix:** all of it was replaced by the session, the request gate, `classifyError` and the session banner above.
-- **What Google allows:**
-  - Google's sign-in won't load in an iframe.
-  - The browser-only token model has no refresh tokens, so renewing needs a popup or a redirect.
-  - Renewing without a window needs a server holding a refresh token, which is why the Apps Script service exists.
-
-## Background: the 2026-11-16 unification
-
-- **Two session implementations.** `FakeGoogleSheetsAuth` re-implemented the session, so the tests checked the fake. Now one `AuthSession` runs everywhere, and only the service and the window are faked.
-- **Two clients of the service.** The session and `DropboxFiles` each built their own POST and parsing. Both now use `SignInService`.
-- **Two modes.** The no-service popup mode (Google's token client, the `expiring` status, the warning timer, browser-side revocation, two versions of the banner and card) was removed. The service is required.
-- **Sign-in owned the Sheets client.** The session loaded `gapi`, ran discovery and set its token. The request gate now does that, and the session knows no data API.
-- **Tokens read around the session.** Drive downloads and uploads read `gapi.client.getToken()` and skipped renewal. They now take the gate's token, so a 401 renews once like every other request.
-- **The data layer imported the UI.** `api.js` read `authState` for the user's email. It reads `AuthSession.state.email` now.
-- **Removed as unused or misplaced:** `isAuthenticated()`, `getMissingScopes()`, `getUserEmail()`, `Auth.state`, `BaseTokenManager`, `getDriveFileThumbnailLink` (real and fake), and the Drive search's token-scope logging. `getDeviceId` moved from `auth.js` to `sheetLockMixin.js`, the only place that uses it. The silent sign-in checks `networkState` instead of `navigator.onLine`.
+**Why a service at all:** Google's sign-in won't load in an iframe, and the browser-only token model has no refresh tokens, so renewing without a window needs a server holding one.
