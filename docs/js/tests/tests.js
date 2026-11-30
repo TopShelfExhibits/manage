@@ -6748,7 +6748,7 @@ test('INVENTORY TAB PREFERENCES', 'custom item numbers match whole item numbers 
 // ── Inventory projection (data_management/utils/inventory-projection.js) ──────
 // Pure helpers first, on hand-made figures. Then the report on the fixture, with today pinned to
 // 2025-04-01 and CABINETS (use per sq ft 22/1200 for CAB-004, 2/1200 for CAB-005):
-//   Usage window Jan–Mar 2025: 18 shows ship (by ship month); 2 have pack lists, GEARFIRE 2025 SHOT
+//   Usage window Jan–Mar 2025: 21 shows ship (by ship month); 2 have pack lists, GEARFIRE 2025 SHOT
 //   and ATSC 2025 NAB, 600 sq ft each: 1200 sq ft. CAB-004: 11 + 11 = 22; CAB-005: 2 (CAB-005b on
 //   GEARFIRE). Stock: CAB-004 10, CAB-005 6.
 //   Aug 2025: 6 shows (2600 sq ft) all out Aug 24–31; LOCKHEED MARTIN 2025 NGAUS (1200 sq ft) packs
@@ -6758,16 +6758,18 @@ test('INVENTORY TAB PREFERENCES', 'custom item numbers match whole item numbers 
 //   BECKMAN-COULTER 400; the two EPIC UGM shows came back Sep 4): 12 + 55 = 67.
 //   Oct 2025: nothing ships, but on Oct 1 SOFTWRITERS 600, PAYACTIV 200, BECKMAN-COULTER 400 and
 //   AUSTAL 100 are still out: 22/1200 × 1300 = 23.8 (the monthly model this replaces saw none).
-//   Jan 2026: 2 shows booked (300 sq ft, no pack lists); Jan 2025 shipped 5700 sq ft (500 + 900 +
-//   600 + 600 + 2400 + 600 + 100) → projected 5700. Its 7 shows return a year on, sized to fill
-//   5400 sq ft, and all 9 overlap: CAB-004 22/1200 × 5700 = 104.5, CAB-005 9.5. The 18 shows of
-//   Jan–Mar 2025 fill Jan–Mar 2026 (each month's past above its booked).
-//   Trend: the 12 months to Mar 2025 shipped 9300 sq ft, the 12 before 2300, the 12 before none.
-//   History Years 2: line through 2300, 9300 → 16300 / 9300 = 1.753; Jan 2026 5700 × 1.753 = 9990,
-//   CAB-004 10 - 22/1200 × 9990 → -174. History Years 3 leaves out the empty first year: the same.
-//   Report rows: CAB-004 first short in Aug 2025, deepest in Jan 2026: 10 - 104.5 → -95; CAB-005
-//   short only in Jan 2026: 6 - 9.5 → -4. The proposal test saves its own proposal (the proposal
-//   groups before it change the fixture proposals): CAB-004 +100 → 5, CAB-005 +2 → -2.
+//   Jan 2026: 2 shows booked (300 sq ft, no pack lists); Jan 2025 shipped 6700 sq ft (500 + 900 +
+//   600 + 600 + 2400 + 600 + 100, and AWNINC NADA 400, BITBIO SLAS 400, QGENDA ASA 200, whose Ship
+//   dates carry the typed year 2024: read in their show's year) → projected 6700. Its 10 shows
+//   return a year on, sized to fill 6400 sq ft, and all 12 overlap: CAB-004 22/1200 × 6700 = 122.8,
+//   CAB-005 11.2. The 21 shows of Jan–Mar 2025 fill Jan–Mar 2026 (each month's past above its booked).
+//   Trend: the 12 months to Mar 2025 shipped 10300 sq ft, the 12 before 1300, the 12 before none.
+//   History Years 2: line through 1300, 10300 → 19300 / 10300 = 1.874. Each month is averaged as a
+//   share of both years, so February (1100 of the small 1300) comes out large: 10414 sq ft, most out
+//   at once 168.7, CAB-004 10 - 168.7 → -159. History Years 3 leaves out the empty first year: the same.
+//   Report rows: CAB-004 first short in Aug 2025, deepest in Jan 2026: 10 - 122.8 → -113; CAB-005
+//   short in Jan and Feb 2026: 6 - 11.2 → -6. The proposal test saves its own proposal (the proposal
+//   groups before it change the fixture proposals): CAB-004 +100 → -13, CAB-005 +2 → -4.
 
 const PROJECTION_TODAY = '2025-04-01';
 const DEFAULT_PROJECTION_SETTINGS = { usageMonths: 3, futureYears: 1, historyYears: 1, growthFactor: 1, defaultSquareFeet: 0, minShortfall: 1 };
@@ -7009,7 +7011,7 @@ test('INVENTORY PROJECTION', 'show square feet: rows of one show add up', async 
 test('INVENTORY PROJECTION', 'what the CABINETS projection is based on', () => _withProjectionToday(async () => {
     const [basis] = await Requests.getInventoryProjectionBasis('CABINETS');
     assertEqual({ usageMonths: basis.usageMonths, usageShows: basis.usageShows, learnedFrom: basis.learnedFrom, usageSqft: basis.usageSqft, filledShows: basis.filledShows },
-        { usageMonths: ['2025-01', '2025-02', '2025-03'], usageShows: 18, learnedFrom: 2, usageSqft: 1200, filledShows: 18 }, 'usage window; its 18 shows fill Jan–Mar 2026');
+        { usageMonths: ['2025-01', '2025-02', '2025-03'], usageShows: 21, learnedFrom: 2, usageSqft: 1200, filledShows: 21 }, 'usage window; its 21 shows fill Jan–Mar 2026');
     assertEqual(basis.items.map(i => [i.itemId, i.usedIn, i.scale, i.at1000]), [['CAB-004', 2, 1, 18.333], ['CAB-005', 2, 1, 1.667]],
         'items: both learned shows packed each, 22 and 2 over their 1200 sq ft; two shows learn no scale');
     assertEqual(await Requests.getInventoryProjection(''), [], 'no category, no projection');
@@ -7023,31 +7025,32 @@ test('INVENTORY PROJECTION', 'CABINETS months: the most out at once, ship to ret
     assertEqual(byMonth['2025-08'], { shows: 6, scheduledSqft: 2600, pastSqft: 0, projectedSqft: 2600, short: [['CAB-004', 37.7, 10]] }, 'August: all six out at once, NGAUS at its pack lists');
     assertEqual(byMonth['2025-09'], { shows: 8, scheduledSqft: 2800, pastSqft: 0, projectedSqft: 2800, short: [['CAB-004', 67, 10]] }, 'September: the most out on Sep 5, August shows among them');
     assertEqual(byMonth['2025-10'], { shows: 0, scheduledSqft: 0, pastSqft: 0, projectedSqft: 0, short: [['CAB-004', 23.8, 10]] }, 'October: nothing ships, September shows still out');
-    assertEqual(byMonth['2026-01'], { shows: 2, scheduledSqft: 300, pastSqft: 5700, projectedSqft: 5700, short: [['CAB-004', 104.5, 10], ['CAB-005', 9.5, 6]] }, 'January: last January\'s shows a year on, with the booked two');
+    assertEqual(byMonth['2026-01'], { shows: 2, scheduledSqft: 300, pastSqft: 6700, projectedSqft: 6700, short: [['CAB-004', 122.8, 10], ['CAB-005', 11.2, 6]] }, 'January: last January\'s shows a year on, with the booked two');
 }));
 
 // The month rows (View Months): Oct 2025, 1400 sq ft out on Oct 1 (the 1300 above, and Test Client
-// 2025 HIMSS, 100, packed); Jan 2026, Jan 2025's 7 shows fill 5400 sq ft, and all 5700 overlap
+// 2025 HIMSS, 100, packed); Jan 2026, Jan 2025's 10 shows fill 6400 sq ft, and all 6700 overlap
 test('INVENTORY PROJECTION', 'CABINETS month rows: how each month is reached', () => _withProjectionToday(async () => {
     const months = await Requests.getInventoryProjectionMonths('CABINETS');
     const brief = (month) => { const m = months.find(row => row.month === month); return [m.pastMonth, m.multiplier, m.filledShows, m.filledSqft, m.filledFrom, m.sqftOut, m.shortCount, m.shortages.map(s => s.itemId)]; };
     assertEqual(brief('2025-10'), ['2024-10', 1, 0, 0, null, 1400, 1, ['CAB-004']], 'October: nothing ships, September shows out');
-    assertEqual(brief('2026-01'), ['2025-01', 1, 7, 5400, '2025-01', 5700, 2, ['CAB-004', 'CAB-005']], 'January: last January fills the gap');
+    assertEqual(brief('2026-01'), ['2025-01', 1, 10, 6400, '2025-01', 6700, 2, ['CAB-004', 'CAB-005']], 'January: last January fills the gap');
     assertEqual(await Requests.getInventoryProjectionMonths(''), [], 'no category, no months');
 }));
 
 // CAB-004 short each month but November, against 10 in stock: Aug 37.7, Sep 67, Oct 23.8, Dec 29.3,
-// Jan 104.5, Feb 68.04 (shown 68), Mar 40.2 out; CAB-005 only in January (9.5 against 6)
+// Jan 122.8, Feb 79.04 (68.04, and BITBIO SLAS 400 and QGENDA ASA 200 still out from January),
+// Mar 40.2 out; CAB-005 in January and February (11.2 and 7.2 against 6)
 test('INVENTORY PROJECTION', 'CABINETS report rows, with and without a proposal', () => _withProjectionToday(async () => {
     const shortMonths = (entries) => entries.map(m => [m.month, m.shortage]);
     const rows = await Requests.getInventoryProjection('CABINETS');
     assertEqual(rows.map(({ months, ...row }) => row), [
-        { itemId: 'CAB-004', month: '2025-08', shortage: -95, proposed: null },
-        { itemId: 'CAB-005', month: '2026-01', shortage: -4, proposed: null }
+        { itemId: 'CAB-004', month: '2025-08', shortage: -113, proposed: null },
+        { itemId: 'CAB-005', month: '2026-01', shortage: -6, proposed: null }
     ], 'soonest first; the deepest shortage, rounded down');
     assertEqual(rows.map(row => shortMonths(row.months)), [
-        [['2025-08', -28], ['2025-09', -57], ['2025-10', -14], ['2025-12', -20], ['2026-01', -95], ['2026-02', -59], ['2026-03', -31]],
-        [['2026-01', -4]]
+        [['2025-08', -28], ['2025-09', -57], ['2025-10', -14], ['2025-12', -20], ['2026-01', -113], ['2026-02', -70], ['2026-03', -31]],
+        [['2026-01', -6], ['2026-02', -2]]
     ], 'every short month, each rounded down');
     const name = 'Projection test';
     const proposed = async () => (await Requests.getInventoryProjection('CABINETS', name)).map(r => [r.itemId, r.shortage, r.proposed]);
@@ -7057,12 +7060,12 @@ test('INVENTORY PROJECTION', 'CABINETS report rows, with and without a proposal'
             { category: 'CABINETS', itemNumber: 'CAB-005', quantityChange: '2' },
             { category: 'FURNITURE', itemNumber: 'CAB-005', quantityChange: '50' }
         ], name));
-        assertEqual(await proposed(), [['CAB-004', -95, 5], ['CAB-005', -4, -2]], 'shortage after the proposal; its other tabs ignored');
+        assertEqual(await proposed(), [['CAB-004', -113, -13], ['CAB-005', -6, -4]], 'shortage after the proposal; its other tabs ignored');
         const [cab004] = await Requests.getInventoryProjection('CABINETS', name);
-        assertEqual(cab004.months.map(m => [m.month, m.proposed]), [['2025-08', 72], ['2025-09', 43], ['2025-10', 86], ['2025-12', 80], ['2026-01', 5], ['2026-02', 41], ['2026-03', 69]],
-            'each month after the proposal: 100 more, rounded down (72.3, 43, 86.2, 80.7, 5.5, 41.96, 69.8)');
+        assertEqual(cab004.months.map(m => [m.month, m.proposed]), [['2025-08', 72], ['2025-09', 43], ['2025-10', 86], ['2025-12', 80], ['2026-01', -13], ['2026-02', 30], ['2026-03', 69]],
+            'each month after the proposal: 100 more, rounded down (72.3, 43, 86.2, 80.7, -12.8, 30.96, 69.8)');
         await _asUser(() => Requests.saveInventoryProposalTable([{ category: 'CABINETS', itemNumber: 'CAB-005', quantityChange: '10' }], name));
-        assertEqual(await proposed(), [['CAB-004', -95, -95], ['CAB-005', -4, 6]], 'an edit to the proposal reaches the report');
+        assertEqual(await proposed(), [['CAB-004', -113, -113], ['CAB-005', -6, 4]], 'an edit to the proposal reaches the report');
     } finally {
         await _asUser(() => Requests.saveInventoryProposalTable([], name));
     }
@@ -7100,10 +7103,10 @@ test('INVENTORY PROJECTION', 'preference rows tune the projection', () => _withP
     try {
         await setPreference('ProjectionGrowthFactor', '2');
         const grown = await january();
-        assertEqual([grown.projectedSqft, grown.shortages[0].peak], [11400, 209], 'growth 2: twice last January');
+        assertEqual([grown.projectedSqft, grown.shortages[0].peak], [13400, 245.7], 'growth 2: twice last January');
         await setPreference('ProjectionGrowthFactor', '1');
-        await setPreference('ProjectionMinShortfall', '5');
-        assertEqual((await january()).shortages.map(s => s.itemId), ['CAB-004'], 'min shortfall 5: CAB-005, 3.5 short, no longer listed');
+        await setPreference('ProjectionMinShortfall', '6');
+        assertEqual((await january()).shortages.map(s => s.itemId), ['CAB-004'], 'min shortfall 6: CAB-005, 5.2 short, no longer listed');
         await setPreference('ProjectionMinShortfall', '1');
         const trend = async () => {
             const model = await Requests.getInventoryProjectionModel('CABINETS');
@@ -7112,13 +7115,15 @@ test('INVENTORY PROJECTION', 'preference rows tune the projection', () => _withP
         };
         await setPreference('ProjectionHistoryYears', '2');
         // January: 1000 of 2300 sq ft (Jan 2024), 5700 of 9300 (Jan 2025): averaged 4872 at 9300, × 1.753
-        assertEqual(await trend(), [{ years: [2300, 9300], multipliers: [1.753] }, 8539, -147], 'history years 2: the trend through two years, January averaged over both');
+        // January: 0 of 1300 sq ft (Jan 2024), 6700 of 10300 (Jan 2025): averaged 3350 at 10300, × 1.874.
+        // CAB-004 is deepest in February: 1100 of 1300 (Feb 2024), 2400 of 10300, averaged 5557, × 1.874
+        assertEqual(await trend(), [{ years: [1300, 10300], multipliers: [1.874] }, 6277, -159], 'history years 2: the trend through two years, January averaged over both');
         await setPreference('ProjectionHistoryYears', '3');
-        assertEqual(await trend(), [{ years: [0, 2300, 9300], multipliers: [1.753] }, 8539, -147], 'history years 3: the empty first year left out');
+        assertEqual(await trend(), [{ years: [0, 1300, 10300], multipliers: [1.874] }, 6277, -159], 'history years 3: the empty first year left out');
         await setPreference('ProjectionHistoryYears', '1');
         await setPreference('ProjectionFutureYears', '2');
         const model = await Requests.getInventoryProjectionModel('CABINETS');
-        assertEqual([model.months.map(m => m.month), model.months.find(m => m.month === '2027-01').projectedSqft], [monthRange('2025-04', 24), 5700], 'future years 2: 24 months; Jan 2027 carries Jan 2025 two years (no trend)');
+        assertEqual([model.months.map(m => m.month), model.months.find(m => m.month === '2027-01').projectedSqft], [monthRange('2025-04', 24), 6700], 'future years 2: 24 months; Jan 2027 carries Jan 2025 two years (no trend)');
     } finally {
         await setPreference('ProjectionGrowthFactor', '1');
         await setPreference('ProjectionMinShortfall', '1');
@@ -7135,7 +7140,7 @@ test('INVENTORY PROJECTION', 'preference rows tune the projection', () => _withP
 // categories 16 + 60 × (sqft - 400) / 1200. No days before shipping. With today 2025-04-01 (the
 // projection tests' date), booked shows by month (sq ft): Aug 2025 1200 (design 12, all 56), 900
 // (9, 41), 100, 100, 200, 100; Jan 2026 200, 100, and Jan 2025's 500 (5, 21), 900 (9, 41), 600,
-// 600, 600 (6, 26 each), 2400 (16, 76), 100: design 52, all 232; Mar 2026 400, 100, and Mar 2025's
+// 600, 600 (6, 26 each), 2400 (16, 76), 100, 400, 400, 200: design 64, all 280; Mar 2026 400, 100, and Mar 2025's
 // 100, 100, 400, 100, 200 (all small: design 20, all 80).
 
 test('EXPECTED WORK', 'settings: hours per category at two booth sizes, days before shipping', () => {
@@ -7246,7 +7251,7 @@ test('EXPECTED WORK', 'fixture months: booked and expected hours', () => _withPr
     const brief = (month) => { const m = months.find(row => row.month === month); return [m.bookedShows, m.bookedLarge, m.hours.boothDesign, m.control]; };
     assertEqual(months.map(m => m.month), monthRange('2025-04', 12), 'the projection\'s 12 months');
     assertEqual(brief('2025-08'), [6, 0, { booked: 37, expected: 37, done: 0 }, { booked: 120, expected: 120, done: 4 }], 'August: design 12 + 9 + 4 × 4; control 44 + 32 + 4 × 12, less Steno CAALA\'s panels (checked) 4');
-    assertEqual(brief('2026-01'), [0, 0, { booked: 0, expected: 44, done: 8 }, { booked: 0, expected: 156, done: 24 }], 'January: last January\'s, less both booked shows (Setups checked)');
+    assertEqual(brief('2026-01'), [0, 0, { booked: 0, expected: 56, done: 8 }, { booked: 0, expected: 192, done: 24 }], 'January: last January\'s, less both booked shows (Setups checked)');
     assertEqual(brief('2026-03'), [0, 0, { booked: 0, expected: 12, done: 8 }, { booked: 0, expected: 36, done: 24 }], 'March: last March\'s, all small, less both booked shows (Setups checked)');
 }));
 
@@ -7276,7 +7281,7 @@ test('EXPECTED WORK', 'preference rows tune the hours', () => _withProjectionTod
     const month = async (key) => (await Requests.getExpectedWork()).find(m => m.month === key);
     try {
         await setPreference('WorkLargeBoothSqft', '1000');
-        assertEqual((await month('2026-01')).hours.boothDesign, { booked: 0, expected: 56, done: 8 }, 'large at 1000: last January 6 + 14 + 3 × 8 + 16 + 4, less the 8 done');
+        assertEqual((await month('2026-01')).hours.boothDesign, { booked: 0, expected: 68, done: 8 }, 'large at 1000: last January 6 + 14 + 3 × 8 + 16 + 4 × 4, less the 8 done');
         await setPreference('WorkLargeBoothSqft', '1600');
         await setPreference('WorkPanelsLargeHours', '30');
         assertEqual((await month('2025-08')).hours.panels.booked, 48.2, 'panels 30 h at 1600: 21.3 + 14.8 + 3 × 4 (Steno CAALA\'s done)');
