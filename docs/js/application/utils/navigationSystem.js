@@ -506,6 +506,26 @@ export const NavigationRegistry = {
         return this.liveSearches.has(key) ? (this.liveSearches.get(key) || undefined) : parameters.searchTerm;
     },
 
+    /** A link to targetPath that opens with the search on fromPath (searchOn), or bare without one */
+    pathWithSearch(targetPath, fromPath) {
+        const searchTerm = this.searchOn(fromPath);
+        return searchTerm ? this.buildPath(targetPath, { searchTerm }) : targetPath;
+    },
+
+    /**
+     * Before leaving a page: when its box holds a search its URL lacks (typed, and the box not left
+     * before the click that navigates), write that search into the page's history entry, so Back
+     * opens it as it was left. Only the browser's address changes: the page is being left, so
+     * nothing re-renders.
+     */
+    recordLeavingSearch(currentPath) {
+        const { path, parameters } = this.parsePath(currentPath || '');
+        if (!this.urlRouter || !this.liveSearches.has(path)) return;
+        const live = this.liveSearches.get(path) || undefined;
+        if (live === (parameters.searchTerm || undefined)) return;
+        this.urlRouter.updateURL(this.buildPathWithCurrentParams(path, currentPath, { searchTerm: live, searchIndex: undefined }), false);
+    },
+
     /**
      * The path a navigation opens. The current page's search (searchOn: its box, typed or not yet
      * in the URL) is noted first, as the one last left in its scope. A dashboard card opens as
@@ -549,6 +569,9 @@ export const NavigationRegistry = {
         // A moved page's old path opens the new one; an old address in the browser is replaced
         const redirected = redirectPath(targetPath);
         const replaceOldAddress = isBrowserNavigation && redirected !== targetPath;
+
+        // Back/forward has already moved the browser to the target's entry: nothing to record then
+        if (!isBrowserNavigation) this.recordLeavingSearch(appContext.currentPath);
 
         // Which parameters (view, filters, search) the page opens with
         targetPath = this.resolveTargetPath(redirected, appContext.currentPath, { carry: !isBrowserNavigation });

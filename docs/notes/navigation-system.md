@@ -40,7 +40,8 @@ Hash routing with JSON parameters: `#route?{"param":"value"}`. `appContext.curre
   | its own path | everything else (item timelines, each report) |
 
 - **Browser back/forward** opens the history entry as it was and carries nothing.
-- **Search box blur** (`useSearch.handleBlur`) writes the box's search to its own path (a card's stored path on the dashboard), only when it changed, after the click that left the box has run, and not after a click that navigated.
+- **Search box blur** (`useSearch.handleBlur`) writes the box's search and its selected result (`searchIndex`) to its own path (a card's stored path on the dashboard), only when they changed, after the click that left the box has run, and not after a click that navigated. While the box has focus nothing is written: a URL write re-renders the page, and mid-typing that stalls the keystrokes behind it.
+- **The box is the page's search; the URL can trail it.** What a box holds is noted as it is typed (`noteLiveSearch`), and navigation reads it (`searchOn`). A link a page builds with its search uses `pathWithSearch(target, containerPath)`, never the URL's `searchTerm`. Leaving a page whose box holds a search its URL lacks writes that search into the page's history entry first (`recordLeavingSearch`, browser address only), so Back opens the page as it was left.
 - **Item timelines** have the standard search box; a table's details button opens one with the table's search.
 
 Only `searchTerm` carries. `searchIndex` (the selected result) belongs to one page's results.

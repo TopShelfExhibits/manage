@@ -1765,12 +1765,12 @@ test('FIND SCOPES', 'a search carries within a scope only', () => {
 });
 
 // Runs fn with empty search memories (recent and live), putting the app's back afterwards
-function withSearchMemory(fn) {
+async function withSearchMemory(fn) {
     const saved = [NavigationRegistry.recentSearches, NavigationRegistry.liveSearches];
     NavigationRegistry.recentSearches = new Map();
     NavigationRegistry.liveSearches = new Map();
     try {
-        return fn();
+        return await fn();
     } finally {
         [NavigationRegistry.recentSearches, NavigationRegistry.liveSearches] = saved;
     }
@@ -1844,6 +1844,64 @@ test('FIND SCOPES', 'a navigation carries what the search box holds, typed or no
             'inventory/furniture?{"searchTerm":"link"}', 'off the dashboard a link names its own search');
     } finally {
         route.lastParameters = saved;
+    }
+}));
+
+// Links a page builds with its search (a category button, Edit History) take it from the box
+// (pathWithSearch), never from the URL, which waits for the box to be left. Regression: they read
+// the URL and built 'path?{}' without one, which opens as given, so a typed search was lost.
+test('FIND SCOPES', 'a link built with the page search takes it from the box', () => withSearchMemory(() => {
+    NavigationRegistry.noteLiveSearch('inventory', 'chair');
+    assertEqual(NavigationRegistry.pathWithSearch('inventory/furniture', 'inventory'),
+        'inventory/furniture?{"searchTerm":"chair"}', 'typed, not in the URL: the link has it');
+    NavigationRegistry.noteLiveSearch('inventory', '');
+    assertEqual(NavigationRegistry.pathWithSearch('inventory/furniture', 'inventory?{"searchTerm":"old"}'),
+        'inventory/furniture', 'box emptied: a bare link, not the old URL search');
+    NavigationRegistry.noteLiveSearch('inventory', null);
+    assertEqual(NavigationRegistry.pathWithSearch('inventory/furniture', 'inventory?{"searchTerm":"old"}'),
+        'inventory/furniture?{"searchTerm":"old"}', 'no box: the URL says');
+}));
+
+// Leaving a page whose box holds a search its URL lacks writes it into the page's history entry
+// (replace) before the new page's entry is pushed, so Back opens the page as it was left.
+// Back/forward records nothing: the browser is already on the target's entry.
+test('FIND SCOPES', 'leaving a page records its typed search in its history entry', () => withSearchMemory(async () => {
+    const calls = [];
+    const savedRouter = NavigationRegistry.urlRouter;
+    const route = NavigationRegistry.getRoute('inventory/furniture');
+    const savedParams = route?.lastParameters;
+    const savedAuthenticated = authState.isAuthenticated;
+    NavigationRegistry.urlRouter = { updateURL: (path, push) => calls.push([path, push]) };
+    authState.isAuthenticated = true; // signed out, a navigation keeps the path and writes no URL
+    try {
+        if (route) route.lastParameters = {};
+        NavigationRegistry.noteLiveSearch('inventory', 'chair');
+        NavigationRegistry.recordLeavingSearch('inventory?{"view":"cards"}');
+        assertEqual(calls, [['inventory?{"view":"cards","searchTerm":"chair"}', false]], 'typed search written, view kept, replaced');
+
+        calls.length = 0;
+        NavigationRegistry.recordLeavingSearch('inventory?{"searchTerm":"chair"}');
+        assertEqual(calls, [], 'URL already has it: nothing written');
+
+        NavigationRegistry.noteLiveSearch('inventory', '');
+        NavigationRegistry.recordLeavingSearch('inventory?{"searchTerm":"old","searchIndex":"2"}');
+        assertEqual(calls, [['inventory', false]], 'box emptied: the old search and its index leave the entry');
+
+        calls.length = 0;
+        NavigationRegistry.noteLiveSearch('inventory', 'chair');
+        await NavigationRegistry.handleNavigateToPath({ targetPath: 'inventory/furniture' }, { currentPath: 'inventory' });
+        assertEqual(calls, [
+            ['inventory?{"searchTerm":"chair"}', false],
+            ['inventory/furniture?{"searchTerm":"chair"}', true]
+        ], 'a click: the left page entry gets the search, then the target is pushed with it');
+
+        calls.length = 0;
+        await NavigationRegistry.handleNavigateToPath({ targetPath: 'inventory/furniture', isBrowserNavigation: true }, { currentPath: 'inventory' });
+        assertEqual(calls, [], 'back/forward: nothing recorded or pushed');
+    } finally {
+        NavigationRegistry.urlRouter = savedRouter;
+        authState.isAuthenticated = savedAuthenticated;
+        if (route) route.lastParameters = savedParams;
     }
 }));
 

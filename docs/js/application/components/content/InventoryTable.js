@@ -1200,19 +1200,6 @@ export const InventoryTableComponent = {
                     ? NavigationRegistry.buildPath('reports/show-usage', { ctgFilter: this.tabTitle })
                     : 'reports/show-usage';
             this.appContext.navigateToPath(path);
-        },
-        navigateToItemPage(row) {
-            if (!row.itemNumber || !this.tabTitle) return;
-            const basePath = `inventory/${this.tabTitle.toLowerCase()}/${row.itemNumber}`;
-            // Preserve searchTerm from current path
-            const currentParams = NavigationRegistry.getParametersForContainer(
-                this.containerPath,
-                this.appContext?.currentPath
-            );
-            const newPath = NavigationRegistry.buildPath(basePath, { searchTerm: currentParams.searchTerm });
-            if (this.appContext?.navigateToPath) {
-                this.appContext.navigateToPath(newPath);
-            }
         }
     },
     template: html `

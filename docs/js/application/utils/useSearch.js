@@ -52,8 +52,10 @@ function restoreSearchInputFocusState(state) {
     }
 
     if (!target) return;
+    // A box that kept its focus keeps its caret: keys typed since the capture have moved it on.
+    if (target === document.activeElement) return;
     target.focus({ preventScroll: true });
-    if (typeof state.selectionStart === 'number' && typeof state.selectionEnd === 'number') {
+    if (target.value === state.value && typeof state.selectionStart === 'number' && typeof state.selectionEnd === 'number') {
         try { target.setSelectionRange(state.selectionStart, state.selectionEnd); } catch (_) {}
     }
 }
@@ -115,6 +117,9 @@ export function useSearch(options = {}) {
     const searchValue = Vue.ref('');
     const debouncedValue = Vue.ref('');
     const _clearingSearch = Vue.ref(false);
+    // Whether this box has focus. While it does, the result index stays out of the URL: writing it
+    // re-renders the page under the typing. Leaving the box writes the search and its index.
+    let boxFocused = false;
     let debounceTimer = null;
     function applyNow(value) {
         clearTimeout(debounceTimer);
@@ -221,7 +226,8 @@ export function useSearch(options = {}) {
     function setSearchIndex(n) {
         const focusedSearchInputState = captureSearchInputFocusState();
         searchIndex.value = n;
-        if (syncWithUrl && navigationRegistry && containerPath) {
+        const typing = boxFocused && focusedSearchInputState; // a box removed while focused fires no blur
+        if (syncWithUrl && navigationRegistry && containerPath && !typing) {
             // Include searchTerm in the same update to avoid the blur-delay race condition
             navigationRegistry.updatePathParametersSilently(
                 containerPath.split('?')[0],
@@ -237,33 +243,19 @@ export function useSearch(options = {}) {
         }
     }
 
-    /**
-     * Update URL parameter with search term
-     * @param {String} value - Search value to set in URL
-     */
-    function updateUrlParameter(value) {
-        if (!syncWithUrl || !navigationRegistry || !containerPath) {
-            return;
-        }
-        
-        // Use silent parameter update to avoid triggering full navigation
-        navigationRegistry.updatePathParametersSilently(
-            containerPath.split('?')[0],
-            appContext?.currentPath,
-            {
-                searchTerm: (value && value.trim()) ? value : undefined
-            }
-        );
+    function handleFocus() {
+        boxFocused = true;
     }
 
     /**
-     * Handle search input blur event: write the search to the URL (this box's own path; the card's
-     * stored path on the dashboard). It waits until the click that left the box has run, so the
-     * write never re-renders the page under a click. A click that navigated away has already
-     * carried the search or noted it in its scope (NavigationRegistry.resolveTargetPath reads the
-     * box), so nothing is written then. An unchanged search writes nothing.
+     * Handle search input blur event: write the search and its result index to the URL (this box's
+     * own path; the card's stored path on the dashboard). It waits until the click that left the
+     * box has run, so the write never re-renders the page under a click. A click that navigated
+     * away has already carried the search or noted it in its scope (NavigationRegistry.
+     * resolveTargetPath reads the box), so nothing is written then. An unchanged search writes nothing.
      */
     function handleBlur() {
+        boxFocused = false;
         if (!syncWithUrl || _clearingSearch.value || !navigationRegistry || !containerPath) return;
         const pathAtBlur = appContext?.currentPath;
         if (!pathAtBlur) return;
@@ -271,8 +263,14 @@ export function useSearch(options = {}) {
             const currentPath = appContext?.currentPath;
             if (!currentPath || currentPath.split('?')[0] !== pathAtBlur.split('?')[0]) return;
             const typed = (searchValue.value && searchValue.value.trim()) ? searchValue.value : undefined;
-            const inUrl = navigationRegistry.getParametersForContainer(containerPath, currentPath)?.searchTerm || undefined;
-            if (typed !== inUrl) updateUrlParameter(typed);
+            const index = (typed && searchIndex.value != null) ? String(searchIndex.value) : undefined;
+            const inUrl = navigationRegistry.getParametersForContainer(containerPath, currentPath) || {};
+            if (typed === (inUrl.searchTerm || undefined) && index === (inUrl.searchIndex || undefined)) return;
+            navigationRegistry.updatePathParametersSilently(
+                containerPath.split('?')[0],
+                currentPath,
+                { searchTerm: typed, searchIndex: index }
+            );
         });
     }
 
@@ -343,8 +341,8 @@ export function useSearch(options = {}) {
         highlightHtmlContent,
         clearSearch,
         setSearchIndex,
+        handleFocus,
         handleBlur,
-        updateUrlParameter,
         initializeFromUrl,
         setupUrlWatcher
     };
@@ -440,6 +438,7 @@ export const SearchBoxComponent = {
             <input
                 type="text"
                 v-model="search.searchValue.value"
+                @focus="search.handleFocus"
                 @blur="search.handleBlur"
                 @keydown.esc="search.clearSearch"
                 placeholder="Find..."

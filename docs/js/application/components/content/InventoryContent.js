@@ -150,9 +150,8 @@ export const InventoryMenuComponent = {
                 case 'closeEditHistory': {
                     const base = `inventory/${this.inventoryLocation.category}`;
                     const target = action === 'openEditHistory' ? `${base}/${EDIT_HISTORY_ROUTE}` : base;
-                    // Keep the search term so the same items stay highlighted
-                    const { searchTerm } = NavigationRegistry.getParametersForContainer(this.containerPath, this.appContext?.currentPath);
-                    this.navigateToPath?.(NavigationRegistry.buildPath(target, { searchTerm }));
+                    // Keep the search so the same items stay highlighted
+                    this.navigateToPath?.(NavigationRegistry.pathWithSearch(target, this.containerPath));
                     this.$emit('close-modal');
                     break;
                 }
@@ -460,8 +459,7 @@ export const InventoryContent = {
         },
         handleCategoryClick(row) {
             if (!row?.tab) return;
-            const currentParams = NavigationRegistry.getParametersForContainer(this.containerPath, this.containerPath);
-            this.navigateToPath(NavigationRegistry.buildPath(`inventory/${String(row.tab).toLowerCase()}`, { searchTerm: currentParams.searchTerm }));
+            this.navigateToPath(NavigationRegistry.pathWithSearch(`inventory/${String(row.tab).toLowerCase()}`, this.containerPath));
         },
         initializeInventoryStore() {
             // All inventory rows (pending changes applied as of today); autoLoad
@@ -487,16 +485,8 @@ export const InventoryContent = {
             );
         },
         handleCategorySelect(categoryTitle) {
-            // Preserve searchTerm when navigating to category
-            const currentParams = NavigationRegistry.getParametersForContainer(
-                this.containerPath,
-                this.containerPath
-            );
-            const newPath = NavigationRegistry.buildPath(
-                'inventory/' + categoryTitle.toLowerCase(),
-                { searchTerm: currentParams.searchTerm }
-            );
-            this.navigateToPath(newPath);
+            // The category opens with the search in the box
+            this.navigateToPath(NavigationRegistry.pathWithSearch('inventory/' + categoryTitle.toLowerCase(), this.containerPath));
         },
         async saveCategory(categoryTitle) {
             const matchingStores = findMatchingStores(
