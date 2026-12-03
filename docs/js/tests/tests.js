@@ -4359,6 +4359,14 @@ test('EDIT ACCESS', 'preference and page note saves need the area of every row t
     assertEqual((await Requests.getPreferences()).find(p => p.id === 'InventoryNoteMaxLength')?.value, '25', 'restored');
 });
 
+// The fixture's one user data tab is UserData_test_example_com ('test'); a first save for
+// new_user@example.com adds UserData_new_user_example_com, read back as 'new_user'
+test('EDIT ACCESS', 'the users list is the user data tab names, and grows when a new user first saves', async () => {
+    const before = await Requests.getUsernames();
+    await Requests.storeUserData(['x'], 'new_user@example.com', 'edit_access_test');
+    assertEqual([before, await Requests.getUsernames()], [['test'], ['new_user', 'test']], 'usernames');
+});
+
 // ── Group 36: Edit History ────────────────────────────────────────────────────
 // Contract: docs/notes/metadata-implementation.md
 // Pure tests cover EditHistoryUtils matching and aggregation. Integration tests save

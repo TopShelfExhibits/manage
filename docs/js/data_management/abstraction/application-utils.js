@@ -124,6 +124,26 @@ class applicationUtils_uncached {
     }
     
     /**
+     * The usernames (the email before @) of everyone with a user data tab, which is nearly everyone
+     * who has signed in. Read from the tab names, UserData_<email with every character but
+     * [a-zA-Z0-9_-] as _>: the last two parts are the domain, so a name holding a dot reads wrong.
+     * @param {Object} deps - Dependency decorator for tracking calls
+     * @returns {Promise<string[]>} Sorted, without repeats
+     */
+    static async getUsernames(deps) {
+        const tabs = await deps.call(Database.getTabs, 'CACHE');
+        const names = (tabs || [])
+            .map(tab => tab.title)
+            .filter(title => title.startsWith('UserData_'))
+            .map(title => {
+                const parts = title.slice('UserData_'.length).split('_');
+                return (parts.length > 2 ? parts.slice(0, -2) : parts).join('_');
+            })
+            .filter(Boolean);
+        return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+    }
+
+    /**
      * Check if a user data key or key prefix exists
      * @param {Object} deps - Dependency decorator for tracking calls
      * @param {string} username - The username to find the tab for

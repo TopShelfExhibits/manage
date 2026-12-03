@@ -238,6 +238,15 @@ class Requests_uncached {
     static async hasUserDataKey(deps, username, keyOrPrefix, prefixMatch = false) {
         return await deps.call(ApplicationUtils.hasUserDataKey, username, keyOrPrefix, prefixMatch);
     }
+
+    /**
+     * The usernames of everyone with saved user data (nearly everyone who has signed in), sorted
+     * @param {Object} deps - Dependency decorator for tracking calls
+     * @returns {Promise<string[]>}
+     */
+    static async getUsernames(deps) {
+        return await deps.call(ApplicationUtils.getUsernames);
+    }
     
     /**
      * Lock a spreadsheet tab for a user
