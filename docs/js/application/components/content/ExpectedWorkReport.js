@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, ScheduleFilterSelect, searchDateRange, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
+import { html, DataView, ButtonBar, ScheduleFilterSelect, searchDateRange, todayISOString, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
 import { monthLabel } from './InventoryProjectionReport.js';
 
 const showsText = (n) => `${n} show${n === 1 ? '' : 's'}`;
@@ -10,7 +10,8 @@ const MONTH_FIELDS = [
     { key: 'bookedText', label: 'Booked shows shipping' },
     { key: 'bookedHours', label: 'Booked control hours', format: 'number', type: 'number' },
     { key: 'expectedHours', label: 'Expected control hours', format: 'number', type: 'number' },
-    { key: 'doneHours', label: 'Done control hours', format: 'number', type: 'number' }
+    { key: 'doneHours', label: 'Done control hours', format: 'number', type: 'number' },
+    { key: 'carriedHours', label: 'Behind control hours', format: 'number', type: 'number' }
 ];
 
 const MONTH_VIEWS = {
@@ -46,13 +47,16 @@ const WORK_VIEWS = {
 /**
  * The expected work's details: how the hours are reached (the work preference rows), then month
  * by month the shows booked and the hours booked and expected. A modal component: open it with
- * $modal.custom(ExpectedWorkDetails, {}).
+ * $modal.custom(ExpectedWorkDetails, { fromToday }), fromToday as the report has it.
  */
 const ExpectedWorkDetails = {
     components: { DataView },
+    props: {
+        fromToday: { type: Boolean, default: false }
+    },
     data() {
         return {
-            workStore: getReactiveStore(Requests.getExpectedWork, null, []),
+            workStore: getReactiveStore(Requests.getExpectedWork, null, [this.fromToday]),
             prefsStore: getPreferencesStore(),
             MONTH_FIELDS,
             MONTH_VIEWS
@@ -70,10 +74,16 @@ const ExpectedWorkDetails = {
                 })),
                 { label: 'Booth size', value: `a booth between ${sqft(work.smallSqft)} and ${sqft(work.largeSqft)} takes hours in proportion to its size; a smaller booth, or a show without a size, the small hours; a larger one the large hours` },
                 { label: 'Months', value: 'each category\'s work for a show counts in the month its days before shipping fall in; work falling before this month is past' },
+                {
+                    label: 'From today',
+                    value: this.fromToday
+                        ? 'on (the date filter starts today): this month shows only the work left. Work falling before today for a show that has shipped is finished; for a show not shipped yet and not done, it is behind and counts this month, even from an earlier month'
+                        : 'off: this month counts in full. Start the date filter today to see only the work left, with the work behind schedule moved to this month'
+                },
                 { label: 'Total control', value: `${work.categories.filter(c => c.control).map(c => c.label).join(', ')} added up, each in its own month` },
                 {
                     label: 'Done',
-                    value: `a booked show's ${work.categories.filter(c => c.doneColumn).map(c => `${c.label.toLowerCase()} (${c.doneColumn})`).join(', ')} work is left out once its schedule box is checked; with ${WORK_ALL_DONE_COLUMN} checked the whole show is left out. ${work.categories.filter(c => !c.doneColumn).map(c => c.label).join(' and ')} count until then`
+                    value: `a booked show's ${work.categories.filter(c => c.doneColumn).map(c => `${c.label.toLowerCase()} (${c.doneColumn})`).join(', ')} work is left out once its schedule box is checked; with ${WORK_ALL_DONE_COLUMN} checked the whole show is left out. ${work.categories.filter(c => c.doneWithAny).map(c => c.label).join(' and ')} is done once any of these is checked; ${work.categories.filter(c => !c.doneColumn && !c.doneWithAny).map(c => c.label).join(' and ')} counts until ${WORK_ALL_DONE_COLUMN}`
                 },
                 { label: 'Not booked yet', value: 'each month is the larger of the hours booked and the same month last year\'s hours, carried forward by the inventory projection\'s History Years and Growth Factor; each category on its own hours, so more small booths raise the work small booths take most' }
             ];
@@ -84,7 +94,8 @@ const ExpectedWorkDetails = {
                 bookedText: month.bookedShows ? `${showsText(month.bookedShows)}, ${month.bookedLarge} large` : 'none',
                 bookedHours: Math.round(month.control.booked),
                 expectedHours: Math.round(month.control.expected),
-                doneHours: Math.round(month.control.done)
+                doneHours: Math.round(month.control.done),
+                carriedHours: Math.round(month.control.carried || 0)
             }));
         }
     },
@@ -113,7 +124,8 @@ const ExpectedWorkDetails = {
  * Expected work report (reports/expected-work): the hours of each work category expected each
  * month, from the booked shows and those expected but not booked yet, as a line chart (or a
  * table: the view switch). The schedule's date filter (ScheduleFilterSelect, in the URL) narrows
- * the months shown to those it covers, within the projection's months. The model:
+ * the months shown to those it covers, within the projection's months; starting today (or later),
+ * this month shows only the work left, with the work behind schedule carried in. The model:
  * data_management/utils/work-projection.js; its hours are preference rows (Work*), shown in the
  * page menu (View Parameters), with the inventory projection's shared ones.
  */
@@ -126,7 +138,6 @@ export const ExpectedWorkReport = {
     },
     data() {
         return {
-            workStore: getReactiveStore(Requests.getExpectedWork, null, []),
             // The date filter's range (ISO dates; null for an open end)
             filterStartDate: null,
             filterEndDate: null,
@@ -136,6 +147,13 @@ export const ExpectedWorkReport = {
         };
     },
     computed: {
+        // The date filter starts today or later: this month from today (Requests.getExpectedWork)
+        fromToday() {
+            return !!this.filterStartDate && this.filterStartDate >= todayISOString();
+        },
+        workStore() {
+            return getReactiveStore(Requests.getExpectedWork, null, [this.fromToday]);
+        },
         // The projected months the date filter covers (every one without a filter)
         months() {
             const from = this.filterStartDate?.slice(0, 7);
@@ -163,7 +181,7 @@ export const ExpectedWorkReport = {
             this.filterEndDate = endDate;
         },
         openDetails() {
-            this.$modal.custom(ExpectedWorkDetails, { size: 'page' }, 'Expected work details');
+            this.$modal.custom(ExpectedWorkDetails, { size: 'page', fromToday: this.fromToday }, 'Expected work details');
         },
         handleRefresh() {
             invalidateCache([
