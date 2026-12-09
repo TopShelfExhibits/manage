@@ -1576,11 +1576,13 @@ class Requests_uncached {
      * (getProjectionShows), their finished work (ProductionUtils.getShowWorkDone: the schedule's
      * work checkboxes) and the work preference rows. Persisted.
      * @param {Object} deps
-     * @returns {Promise<Array<{month, bookedShows, bookedLarge, hours, total}>>}
+     * @param {boolean} [fromToday] - This month only the work left from today, with the work behind
+     *        schedule carried in (projectWork's `today`); otherwise whole months
+     * @returns {Promise<Array<{month, bookedShows, bookedLarge, hours, control}>>}
      */
-    static async getExpectedWork(deps) {
+    static async getExpectedWork(deps, fromToday = false) {
         const work = resolveWorkSettings(await deps.call(Requests.getPreferences));
-        const [{ settings, thisMonth, futureMonths, shows: read }, doneById] = await Promise.all([
+        const [{ settings, today, thisMonth, futureMonths, shows: read }, doneById] = await Promise.all([
             relayProgress('api:getProjectionShows', 'api:getExpectedWork', () => deps.call(Requests.getProjectionShows)),
             deps.call(ProductionUtils.getShowWorkDone)
         ]);
@@ -1588,7 +1590,8 @@ class Requests_uncached {
         return projectWork({
             months: futureMonths,
             scheduledShows: shows.filter(show => show.month >= thisMonth),
-            pastShows: shows.filter(show => show.month < thisMonth)
+            pastShows: shows.filter(show => show.month < thisMonth),
+            today: fromToday ? today : null
         }, work, settings);
     }
 

@@ -21,17 +21,24 @@
  * - Total control: the control categories' hours (every one but booth design) added up month by
  *   month, each category's in the month its own days before shipping put them in.
  * - Done: a booked show's work in a category is done once its schedule checkbox is checked (Elev,
- *   Panels, Setups; `done` lists a show's checked ones). Setups checked means all its work is done.
- *   Done hours come off the month's booked and expected hours (the month's volume still holds
- *   them, so last year's figures don't add them back); past shows count in full as history.
+ *   Panels, Setups; `done` lists a show's checked ones). Setups checked means all its work is done;
+ *   booth design is done once any of them is checked. Done hours come off the month's booked and
+ *   expected hours (the month's volume still holds them, so last year's figures don't add them
+ *   back); past shows count in full as history.
+ * - From today (the report's date filter starting today): this month shows only the work left.
+ *   Work falling before today for a show that has shipped is finished, and comes off as done
+ *   work does. Work falling before today for a show that hasn't shipped, and isn't done, is behind:
+ *   it is carried into this month, even from an earlier month, and adds to its booked and expected
+ *   hours.
  */
 import { projectMeasure, monthOf } from './inventory-projection.js';
 
 /** The work categories, with the preference ID part, default hours (small, large booth), whether
- *  the category counts in the total control, and the schedule checkbox marking it done (none yet
- *  for design and engineering: done with Setups) */
+ *  the category counts in the total control, and the schedule checkbox marking it done (none for
+ *  design and engineering: done with Setups; design also once any work checkbox is checked:
+ *  doneWithAny) */
 export const WORK_CATEGORIES = Object.freeze([
-    { key: 'boothDesign', label: 'Booth Design', id: 'BoothDesign', small: 4, large: 16, control: false, doneColumn: null },
+    { key: 'boothDesign', label: 'Booth Design', id: 'BoothDesign', small: 4, large: 16, control: false, doneColumn: null, doneWithAny: true },
     { key: 'boothEngineering', label: 'Booth Engineering', id: 'BoothEngineering', small: 2, large: 12, control: true, doneColumn: null },
     { key: 'elevations', label: 'Elevations', id: 'Elevations', small: 2, large: 8, control: true, doneColumn: 'Elev' },
     { key: 'panels', label: 'Panels', id: 'Panels', small: 4, large: 24, control: true, doneColumn: 'Panels' },
@@ -45,12 +52,14 @@ export const WORK_ALL_DONE_COLUMN = 'Setups';
 export const WORK_DONE_COLUMNS = Object.freeze([...new Set([...WORK_CATEGORIES.map(c => c.doneColumn).filter(Boolean), WORK_ALL_DONE_COLUMN])]);
 
 /**
- * Whether a show's work in a category is done: its checkbox, or the all-done one, is checked.
- * @param {{doneColumn: string|null}} category
+ * Whether a show's work in a category is done: its checkbox, or the all-done one, is checked; for a
+ * category done with any (booth design), any work checkbox.
+ * @param {{doneColumn: string|null, doneWithAny?: boolean}} category
  * @param {string[]} [checked] - The show's checked work columns
  * @returns {boolean}
  */
 export function workDone(category, checked = []) {
+    if (category.doneWithAny && checked.length) return true;
     return checked.includes(WORK_ALL_DONE_COLUMN) || (!!category.doneColumn && checked.includes(category.doneColumn));
 }
 
@@ -72,7 +81,7 @@ const round1 = (n) => Math.round(n * 10) / 10;
  * default, hours and sizes below 0 are 0, and days are whole (negative: after shipping).
  * @param {Array<{id: string, value: string}>} preferences
  * @returns {{ smallSqft: number, largeSqft: number,
- *            categories: Array<{key, label, control: boolean, doneColumn: string|null, small: number, large: number, offsetDays: number}> }}
+ *            categories: Array<{key, label, control: boolean, doneColumn: string|null, doneWithAny: boolean, small: number, large: number, offsetDays: number}> }}
  */
 export function resolveWorkSettings(preferences) {
     const rows = Array.isArray(preferences) ? preferences : [];
@@ -83,11 +92,12 @@ export function resolveWorkSettings(preferences) {
     return {
         smallSqft: read(WORK_BOOTH_SIZES.small.id, WORK_BOOTH_SIZES.small.default),
         largeSqft: read(WORK_BOOTH_SIZES.large.id, WORK_BOOTH_SIZES.large.default),
-        categories: WORK_CATEGORIES.map(({ key, label, id, small, large, control, doneColumn }) => ({
+        categories: WORK_CATEGORIES.map(({ key, label, id, small, large, control, doneColumn, doneWithAny = false }) => ({
             key,
             label,
             control,
             doneColumn,
+            doneWithAny,
             small: read(`Work${id}SmallHours`, small),
             large: read(`Work${id}LargeHours`, large),
             offsetDays: Math.round(read(`Work${id}OffsetDays`, 0, -Infinity))
@@ -110,6 +120,19 @@ export function workHours(category, sqft, { smallSqft, largeSqft }) {
 }
 
 /**
+ * The day a show's work falls on: `offsetDays` before it ships.
+ * @param {{ship?: string}} show
+ * @param {number} offsetDays
+ * @returns {string|null} YYYY-MM-DD; null without a ship date
+ */
+export function workDay(show, offsetDays) {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(show.ship || '')) return null;
+    const day = new Date(`${show.ship.slice(0, 10)}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() - (offsetDays || 0));
+    return day.toISOString().slice(0, 10);
+}
+
+/**
  * The month a show's work falls in: `offsetDays` before it ships (a show without a ship date keeps
  * its month).
  * @param {{ship?: string, month: string}} show
@@ -117,10 +140,8 @@ export function workHours(category, sqft, { smallSqft, largeSqft }) {
  * @returns {string} YYYY-MM
  */
 export function workMonth(show, offsetDays) {
-    if (!offsetDays || !/^\d{4}-\d{2}-\d{2}/.test(show.ship || '')) return show.month;
-    const day = new Date(`${show.ship.slice(0, 10)}T00:00:00Z`);
-    day.setUTCDate(day.getUTCDate() - offsetDays);
-    return monthOf(day.toISOString().slice(0, 10));
+    const day = offsetDays ? workDay(show, offsetDays) : null;
+    return day ? monthOf(day) : show.month;
 }
 
 /**
@@ -130,33 +151,46 @@ export function workMonth(show, offsetDays) {
  * @param {Array<{ship, month, sqft, done?: string[]}>} input.scheduledShows - Booked shows shipping in
  *        the projected months, with their checked work columns
  * @param {Array<{ship, end, month, sqft, done?: string[]}>} input.pastShows - Past shows, by the month they shipped
+ * @param {string|null} [input.today] - From today (YYYY-MM-DD; see the model above); null for whole months
  * @param {Object} work - resolveWorkSettings
  * @param {Object} settings - resolveProjectionSettings
  * @returns {Array<{month: string, bookedShows: number, bookedLarge: number,
- *          hours: Object<string, {booked, expected, done}>, control: {booked, expected, done}}>}
+ *          hours: Object<string, {booked, expected, done, carried}>, control: {booked, expected, done, carried}}>}
  *          bookedShows and bookedLarge (from the large size up): the booked shows shipping that
- *          month, but those with all their work done. hours by category key: booked, the work still
- *          to do falling that month for the shows on the schedule; expected, with the shows not
- *          booked yet; done, the booked work already done. control: the control categories' hours
- *          added up
+ *          month, but those with all their work done (and from today, those already shipped).
+ *          hours by category key: booked, the work still to do falling that month for the shows on
+ *          the schedule; expected, with the shows not booked yet; done, the booked work already done
+ *          (from today, with the work finished by shipping); carried (this month, from today), the
+ *          work behind schedule carried in, part of booked and expected. control: the control
+ *          categories' hours added up
  */
-export function projectWork({ months, scheduledShows, pastShows }, work, settings) {
+export function projectWork({ months, scheduledShows, pastShows, today = null }, work, settings) {
     const thisMonth = months[0];
     const shows = [...scheduledShows, ...pastShows];
+    // From today: the work falls before today; its show has shipped
+    const behind = (show) => !!today && !!show.day && show.day < today;
+    const shipped = (show) => !!show.ship && show.ship.slice(0, 10) < today;
     const perCategory = work.categories.map(category => {
-        // The shows by the month this category's work falls in: from this month booked, before it past
-        const shifted = shows.map(show => ({ ...show, month: workMonth(show, category.offsetDays) }));
-        const booked = shifted.filter(show => show.month >= thisMonth);
+        // The shows by the day and month this category's work falls on: from this month booked, before it past
+        const shifted = shows.map(show => ({ ...show, day: workDay(show, category.offsetDays), month: workMonth(show, category.offsetDays) }));
         const done = {};
-        for (const show of booked) {
-            if (workDone(category, show.done)) done[show.month] = (done[show.month] || 0) + workHours(category, show.sqft, work);
+        let carried = 0;
+        for (const show of shifted) {
+            const hours = workHours(category, show.sqft, work);
+            const isDone = workDone(category, show.done);
+            if (show.month >= thisMonth) {
+                if (isDone || (behind(show) && shipped(show))) done[show.month] = (done[show.month] || 0) + hours;
+            } else if (behind(show) && !shipped(show) && !isDone) {
+                carried += hours;
+            }
         }
         return {
             category,
             done,
+            carried,
             rows: projectMeasure({
                 months,
-                scheduledShows: booked,
+                scheduledShows: shifted.filter(show => show.month >= thisMonth),
                 pastShows: shifted.filter(show => show.month < thisMonth),
                 measure: sqft => workHours(category, sqft, work)
             }, settings).rows
@@ -164,25 +198,32 @@ export function projectWork({ months, scheduledShows, pastShows }, work, setting
     });
     const allDone = (show) => (show.done || []).includes(WORK_ALL_DONE_COLUMN);
     return months.map((month, i) => {
-        const booked = scheduledShows.filter(show => show.month === month && !allDone(show));
+        const booked = scheduledShows.filter(show => show.month === month && !allDone(show) && !(today && shipped(show)));
         const hours = {};
-        const control = { booked: 0, expected: 0, done: 0 };
-        for (const { category, rows, done } of perCategory) {
+        const control = { booked: 0, expected: 0, done: 0, carried: 0 };
+        for (const { category, rows, done, carried: behindHours } of perCategory) {
             const row = rows[i];
             const finished = done[month] || 0;
-            const value = { booked: Math.max(0, row.scheduledSqft - finished), expected: Math.max(0, row.projectedSqft - finished), done: finished };
-            hours[category.key] = { booked: round1(value.booked), expected: round1(value.expected), done: round1(value.done) };
+            const carried = i === 0 ? behindHours : 0;
+            const value = {
+                booked: Math.max(0, row.scheduledSqft - finished) + carried,
+                expected: Math.max(0, row.projectedSqft - finished) + carried,
+                done: finished,
+                carried
+            };
+            hours[category.key] = { booked: round1(value.booked), expected: round1(value.expected), done: round1(value.done), carried: round1(value.carried) };
             if (!category.control) continue;
             control.booked += value.booked;
             control.expected += value.expected;
             control.done += value.done;
+            control.carried += value.carried;
         }
         return {
             month,
             bookedShows: booked.length,
             bookedLarge: booked.filter(show => show.sqft >= work.largeSqft).length,
             hours,
-            control: { booked: round1(control.booked), expected: round1(control.expected), done: round1(control.done) }
+            control: { booked: round1(control.booked), expected: round1(control.expected), done: round1(control.done), carried: round1(control.carried) }
         };
     });
 }
