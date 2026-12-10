@@ -1,5 +1,10 @@
 import { html } from '../../index.js';
 
+// TODO (after the style updates): audit every use of modals (modalManager.custom, confirm, alert,
+// error, image and the rest) for possible improvements once new styling comes in: layout, sizes,
+// button bars, and choice or form patterns built ad hoc in a single modal. Uses already marked
+// "to be improved once new styling comes in" (e.g. PacklistTable's Item numbers changed modal) first.
+
 // Auto-close handler component (no template, just behavior)
 const AutoCloseComponent = {
     props: {

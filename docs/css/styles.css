@@ -804,6 +804,14 @@ button.card {
 .cards-grid.two {
     grid-template-columns: repeat(2, 1fr);
 }
+/* A choice between the cards of a row, under column headings (the pack list's Item numbers changed
+   modal): rows as tall as their own cards, and two columns at every width. To be improved once new
+   styling comes in. */
+.cards-grid.choices {
+    display: grid;
+    grid-auto-rows: auto;
+    align-items: stretch;
+}
 
 .cards-grid .card {
     display: flex;

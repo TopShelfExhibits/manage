@@ -132,32 +132,46 @@ const RowOptionsMenuComponent = {
 };
 
 // Save: the lines whose item number the user changed while their text still describes the item
-// before. Each is checked to take its new item's inventory description when only the item number
-// changed (the user didn't also write their own text). onSave(selected) gets one boolean per line.
+// before. Each line is a row of two cards, its current text and its new item's inventory
+// description; the user picks one (colored, its header box checked; the other gray). The inventory
+// description starts picked when only the item number changed (the user didn't also write their
+// own text). onSave(selected) gets one boolean per line: true takes the inventory description.
+// To be improved once new styling comes in.
 const DescriptionUpdatesComponent = {
     props: ['updates', 'onSave'],
     data() {
-        return { selected: this.updates.map(update => update.checked) };
+        return { useInventory: this.updates.map(update => update.checked) };
     },
     methods: {
         save(useSelected) {
             this.$emit('close-modal');
-            this.onSave(this.updates.map((_, i) => useSelected && this.selected[i]));
+            this.onSave(this.updates.map((_, i) => useSelected && this.useInventory[i]));
         }
     },
+    // A click on a picked card's box leaves it picked (the box shows the pick; it never unpicks)
     template: html`
         <slot>
-            <p>These lines name a different item than before. Use the new item's inventory description?</p>
-            <div v-for="(update, i) in updates" :key="i">
-                <label>
-                    <input type="checkbox" v-model="selected[i]">
-                    <strong>{{ update.from ? update.from + ' → ' + update.to : update.to }}</strong>
-                </label>
-                <div class="card orange">{{ update.current }}</div>
-                <div class="card purple">{{ update.suggested }}</div>
+            <p>These lines name a different item than before. Pick the text to save for each line.</p>
+            <div class="cards-grid two choices">
+                <strong>Current text</strong>
+                <strong>Inventory description</strong>
+                <template v-for="(update, i) in updates" :key="i">
+                    <div class="card clickable" :class="useInventory[i] ? 'gray' : 'orange'" @click="useInventory[i] = false">
+                        <div class="content-header">
+                            <input type="checkbox" :checked="!useInventory[i]" aria-label="Keep the current text" @click="$event.target.checked = true">
+                        </div>
+                        <div class="content">{{ update.current }}</div>
+                    </div>
+                    <div class="card clickable" :class="useInventory[i] ? 'purple' : 'gray'" @click="useInventory[i] = true">
+                        <div class="content-header">
+                            <input type="checkbox" :checked="useInventory[i]" aria-label="Use the inventory description" @click="$event.target.checked = true">
+                        </div>
+                        <div class="content">{{ update.suggested }}</div>
+                    </div>
+                </template>
             </div>
             <div class="button-bar">
-                <button @click="save(true)">Update &amp; Save</button>
+                <button @click="save(true)">Save</button>
                 <button @click="save(false)" class="gray">Save as is</button>
                 <button @click="$emit('close-modal')" class="gray">Cancel</button>
             </div>
@@ -869,8 +883,6 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
 
             this.$modal.custom(DescriptionUpdatesComponent, {
                 updates: lines.map(({ text, suggestion }) => ({
-                    from: suggestion.from,
-                    to: suggestion.to,
                     current: text,
                     suggested: suggestion.suggestedDescription,
                     checked: !suggestion.textEdited
