@@ -1,4 +1,4 @@
-import { html, TableComponent, Requests, getReactiveStore, NavigationRegistry, createAnalysisConfig, invalidateCache, Priority, undoRegistry, isMarkedForDeletion, readRowMetadata, writeRowMetadata, statusColor, severityColor, SEVERITY, getInventoryTabList, INVENTORY_TAB_PREFERENCES } from '../../index.js';
+import { html, TableComponent, Requests, getReactiveStore, NavigationRegistry, createAnalysisConfig, invalidateCache, Priority, undoRegistry, isMarkedForDeletion, readRowMetadata, writeRowMetadata, statusColor, severityColor, SEVERITY, getInventoryTabList, INVENTORY_TAB_PREFERENCES, reportIntegrityError } from '../../index.js';
 import { resolveView } from '../../utils/views/resolveView.js';
 import { printState } from '../../utils/printing.js';
 import { InventorySelectorModal } from './InventorySelectorModal.js';
@@ -131,6 +131,43 @@ const RowOptionsMenuComponent = {
     `
 };
 
+// Save: the lines whose item number the user changed while their text still describes the item
+// before. Each is checked to take its new item's inventory description when only the item number
+// changed (the user didn't also write their own text). onSave(selected) gets one boolean per line.
+const DescriptionUpdatesComponent = {
+    props: ['updates', 'onSave'],
+    data() {
+        return { selected: this.updates.map(update => update.checked) };
+    },
+    methods: {
+        save(useSelected) {
+            this.$emit('close-modal');
+            this.onSave(this.updates.map((_, i) => useSelected && this.selected[i]));
+        }
+    },
+    template: html`
+        <slot>
+            <p>These lines name a different item than before. Use the new item's inventory description?</p>
+            <div v-for="(update, i) in updates" :key="i">
+                <label>
+                    <input type="checkbox" v-model="selected[i]">
+                    <strong>{{ update.from ? update.from + ' → ' + update.to : update.to }}</strong>
+                </label>
+                <div class="card orange">{{ update.current }}</div>
+                <div class="card purple">{{ update.suggested }}</div>
+            </div>
+            <div class="button-bar">
+                <button @click="save(true)">Update &amp; Save</button>
+                <button @click="save(false)" class="gray">Save as is</button>
+                <button @click="$emit('close-modal')" class="gray">Cancel</button>
+            </div>
+        </slot>
+    `
+};
+
+// The analysis steps that read a line's Description and item number cheaply (no quantity checks)
+const ITEM_STEPS = ['extractedItem', 'extractedQty'];
+
 // Use getReactiveStore for packlist table data
 // Item rows inside each crate (views-and-renderers-plan §4.12, §5). Resolved once and shared by
 // every crate's nested table. Pack/Check are hidden on screen and shown in print (variants.print).
@@ -180,8 +217,9 @@ export const PacklistTable = {
             editArea: 'packlists',
             editSubject: 'pack list',
             lockNamespace: 'PACK_LISTS',
-itemGroupVisibilityOverride: null,
-            scheduleAttachment: null
+            itemGroupVisibilityOverride: null,
+            scheduleAttachment: null,
+            checkingSave: false
         };
     },
     computed: {
@@ -244,6 +282,16 @@ itemGroupVisibilityOverride: null,
         // Loaded crates by row id, so a moved crate's item table compares with its own loaded items
         originalCratesById() {
             return new Map(this.originalData.map(crate => [crate?.AppData?._rowId, crate]));
+        },
+        // Loaded item lines by row id, in any crate (a line can move between crates)
+        loadedItemsById() {
+            const items = new Map();
+            for (const crate of this.packlistTableStore?.originalData || []) {
+                for (const item of crate?.Items || []) {
+                    if (item?.AppData?._rowId) items.set(item.AppData._rowId, item);
+                }
+            }
+            return items;
         },
         itemHeaders() {
             // Try to infer item headers from the first crate's Items array
@@ -600,31 +648,62 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
         // cell-edit contract: (rowIndex, columnKey, value). The value shows at once (editWithLock);
         // if someone else holds the lock it's put back, and the page shows read-only.
         async handleCellEdit(rowIdx, colKey, value) {
-            const row = colKey && this.mainTableData[rowIdx];
+            await this.editCell(colKey && this.mainTableData[rowIdx], colKey, value);
+        },
+        // An item line's cell edit (the crate's nested table)
+        async handleItemCellEdit(crate, itemRowIdx, colKey, value) {
+            const item = colKey && crate?.Items?.[itemRowIdx];
+            // The text before the user's first change to it, which description suggestions compare with
+            if (item?.AppData && colKey === 'Description' && !('descriptionBefore' in item.AppData)) {
+                item.AppData.descriptionBefore = item.Description || '';
+            }
+            await this.editCell(item, colKey, value);
+        },
+        async editCell(row, colKey, value) {
             if (!row) return;
             const previous = row[colKey];
             await this.editWithLock(() => { row[colKey] = value; }, () => { row[colKey] = previous; }, { action: 'edit' });
         },
-        handleAddCrate() {
-            // Capture state for undo before adding crate
-            const routeKey = this.appContext?.currentPath?.split('?')[0];
-            if (routeKey) {
-                undoRegistry.capture(this.packlistTableStore.data, routeKey, { type: 'add-row' });
-            }
-            
-            const headers = this.mainHeaders.filter(h => h !== 'Items');
-            const infoObj = {};
-            headers.forEach(label => {
-                infoObj[label] = '';
-            });
-            infoObj['Piece #'] = this.mainTableData.length + 1;
-            // Use the store's addRow to ensure reactivity and correct initialization
-            if (this.packlistTableStore && typeof this.packlistTableStore.addRow === 'function') {
-                this.packlistTableStore.addRow({
-                    ...infoObj,
-                    Items: []
-                });
-            }
+        // The tables' edit gate (TableComponent lockEdit) for the row changes they make themselves:
+        // drop, paste, mark for deletion, group. A refused lock puts back every unsaved edit, as a
+        // refused lock does for the page (editLock.js handleLockState): none of them could be saved.
+        lockTableEdit(apply) {
+            return this.editWithLock(apply, () => this.discardUnsavedEdits(), { action: 'edit' });
+        },
+        discardUnsavedEdits() {
+            const store = this.packlistTableStore;
+            if (store) store.setData(store.originalData);
+        },
+        async handleAddCrate() {
+            const store = this.packlistTableStore;
+            if (!store) return;
+            const crate = {};
+            this.mainHeaders.filter(h => h !== 'Items').forEach(label => { crate[label] = ''; });
+            crate['Piece #'] = this.mainTableData.length + 1;
+            crate.Items = [];
+            await this.editWithLock(
+                () => store.addRow(crate),
+                () => {
+                    const index = store.indexOfRow(crate);
+                    if (index !== -1) store.data.splice(index, 1);
+                },
+                { action: 'add crates', undo: 'add-row' }
+            );
+        },
+        // Add an item line to a crate (the store's addNestedRow), through the lock
+        async insertItem(crateIdx, itemObj, position = null) {
+            const store = this.packlistTableStore;
+            const crate = store?.data[crateIdx];
+            if (!crate) return;
+            await this.editWithLock(
+                () => store.addNestedRow(crateIdx, 'Items', itemObj, null, position),
+                () => {
+                    const items = crate.Items || [];
+                    const index = items.findIndex(item => item?.AppData?._rowId === itemObj.AppData?._rowId);
+                    if (index !== -1) items.splice(index, 1);
+                },
+                { action: 'add items', undo: 'add-nested-row' }
+            );
         },
         handleAddItem(crateIdx, position = null) {
             // Immediately show inventory selector modal
@@ -633,24 +712,9 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
         },
         
         addEmptyItem(crateIdx, position = null) {
-            // Capture state for undo before adding item
-            const routeKey = this.appContext?.currentPath?.split('?')[0];
-            if (routeKey) {
-                undoRegistry.capture(this.packlistTableStore.data, routeKey, { type: 'add-nested-row' });
-            }
-            
-            const itemHeaders = this.itemHeaders;
             const itemObj = {};
-            itemHeaders.forEach(label => {
-                itemObj[label] = '';
-            });
-            // Use the store's addNestedRow to ensure reactivity and correct initialization
-            if (
-                this.packlistTableStore &&
-                typeof this.packlistTableStore.addNestedRow === 'function'
-            ) {
-                this.packlistTableStore.addNestedRow(crateIdx, 'Items', itemObj, null, position);
-            }
+            this.itemHeaders.forEach(label => { itemObj[label] = ''; });
+            return this.insertItem(crateIdx, itemObj, position);
         },
         
         // Pick an item from inventory (or an empty row) for a crate; quantities as of the ship date
@@ -667,12 +731,6 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
         },
 
         async addItemFromInventory(crateIdx, inventoryItem, position = null) {
-            // Capture state for undo before adding item from inventory
-            const routeKey = this.appContext?.currentPath?.split('?')[0];
-            if (routeKey) {
-                undoRegistry.capture(this.packlistTableStore.data, routeKey, { type: 'add-nested-row' });
-            }
-            
             // Create a new item row populated with inventory data
             // position: { position: 'above'|'below', targetIndex: number } or null
             const itemHeaders = this.itemHeaders;
@@ -704,15 +762,132 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                 itemObj['Qty'] = '1';
             }
             
-            // Use the store's addNestedRow to ensure reactivity and correct initialization
-            if (
-                this.packlistTableStore &&
-                typeof this.packlistTableStore.addNestedRow === 'function'
-            ) {
-                this.packlistTableStore.addNestedRow(crateIdx, 'Items', itemObj, null, position);
+            await this.insertItem(crateIdx, itemObj, position);
+        },
+
+        // ── Description updates when an item number changes ─────────────────────────────────
+        // Leaving a line's Description offers its new item's inventory description when the user
+        // changed the item number (an inline card, never a modal); Save lists the ones still open.
+        // Dismissals ("Keep my text") and suggestions live in AppData, which is never saved.
+
+        /** The suggestion alert for a line's text change (Requests.suggestDescriptionUpdate), or null. */
+        async descriptionSuggestion(previousText, text) {
+            try {
+                return await Requests.suggestDescriptionUpdate(previousText, text);
+            } catch (error) {
+                // A hint: its failure never blocks editing or saving
+                reportIntegrityError(error, { source: 'description suggestion' });
+                console.error('[PacklistTable] Description suggestion failed:', error);
+                return null;
             }
         },
+
+        /**
+         * Re-run a line's item analysis from its current text. A line that now names another item
+         * drops its quantity alerts, which describe the item before: Save's re-check brings them back.
+         */
+        async refreshItemAnalysis(item, crate, steps) {
+            const before = item['Extracted Item'];
+            await this.packlistTableStore?.reanalyzeRow(item, crate, steps);
+            if (item['Extracted Item'] !== before && item.AppData) {
+                delete item.AppData.inventoryAlert;
+                delete item.AppData.variantAlert;
+            }
+        },
+
+        // Focus left an item cell: a Description the user changed is checked against the text last
+        // checked (at first, the text before their change)
+        async handleItemCellBlur(crate, itemRowIdx, key) {
+            const item = key === 'Description' && crate?.Items?.[itemRowIdx];
+            if (!item?.AppData || !this.editMode || item.AppData.descriptionBefore === undefined) return;
+            const text = item.Description || '';
+            const previous = item.AppData.checkedDescription ?? item.AppData.descriptionBefore;
+            if (text === previous) return;
+            item.AppData.checkedDescription = text;
+
+            const suggestion = await this.descriptionSuggestion(previous, text);
+            const offer = !!suggestion && item.AppData.keptDescription !== suggestion.to;
+            await this.refreshItemAnalysis(item, crate, offer ? ITEM_STEPS : [...ITEM_STEPS, 'descriptionAlert']);
+            // Not when the text changed meanwhile (an update applied, or more typing)
+            if (offer && item.Description === text) item.AppData.descriptionAlert = suggestion;
+        },
+
+        /** The changed lines Save should ask about: their item number changed and nobody kept the text. */
+        async findDescriptionUpdates() {
+            const lines = [];
+            for (const crate of this.mainTableData) {
+                if (isMarkedForDeletion(crate)) continue;
+                for (const item of crate.Items || []) {
+                    if (isMarkedForDeletion(item)) continue;
+                    // A loaded line compares with its loaded text; a new line with its text before the
+                    // user changed it (an added or pasted line's own text is no change)
+                    const loaded = this.loadedItemsById.get(item.AppData?._rowId);
+                    const previous = loaded ? loaded.Description || '' : item.AppData?.descriptionBefore;
+                    const text = item.Description || '';
+                    if (previous !== undefined && text && text !== previous) lines.push({ crate, item, previous, text });
+                }
+            }
+            const checked = await Promise.all(lines.map(async line => ({ ...line, suggestion: await this.descriptionSuggestion(line.previous, line.text) })));
+            return checked.filter(({ item, suggestion }) => suggestion && item.AppData?.keptDescription !== suggestion.to);
+        },
+
+        /** Give lines their suggested descriptions: one edit, one undo step. */
+        applyDescriptionUpdates(lines) {
+            const before = lines.map(({ item }) => ({ item, text: item.Description, alert: item.AppData?.descriptionAlert }));
+            return this.editWithLock(
+                () => lines.forEach(({ item, suggestion }) => {
+                    item.Description = suggestion.suggestedDescription;
+                    if (item.AppData) delete item.AppData.descriptionAlert;
+                }),
+                () => before.forEach(({ item, text, alert }) => {
+                    item.Description = text;
+                    if (alert && item.AppData) item.AppData.descriptionAlert = alert;
+                }),
+                { action: 'update descriptions', undo: 'restore' }
+            );
+        },
+
+        /** Keep a line's own text for its item: no card, and Save doesn't ask again. */
+        keepDescription(item, itemNumber) {
+            if (!item.AppData) item.AppData = {};
+            item.AppData.keptDescription = itemNumber;
+            delete item.AppData.descriptionAlert;
+        },
+
+        // Save asks first about lines whose item number changed (the edit just made included: its
+        // cell may not have reported leaving yet when Save is clicked)
         async handleSave() {
+            if (!this.packlistTableStore || this.checkingSave) return;
+            this.checkingSave = true;
+            let lines;
+            try {
+                lines = await this.findDescriptionUpdates();
+            } finally {
+                this.checkingSave = false;
+            }
+            if (!lines.length) return this.saveWithConflictCheck();
+
+            this.$modal.custom(DescriptionUpdatesComponent, {
+                updates: lines.map(({ text, suggestion }) => ({
+                    from: suggestion.from,
+                    to: suggestion.to,
+                    current: text,
+                    suggested: suggestion.suggestedDescription,
+                    checked: !suggestion.textEdited
+                })),
+                onSave: async (selected) => {
+                    const chosen = lines.filter((_, i) => selected[i]);
+                    lines.filter((_, i) => !selected[i]).forEach(({ item, suggestion }) => this.keepDescription(item, suggestion.to));
+                    if (chosen.length && !(await this.applyDescriptionUpdates(chosen))) return;
+                    // The lines' item numbers, for what reads them after the save
+                    lines.forEach(({ item, crate }) => this.refreshItemAnalysis(item, crate, ITEM_STEPS));
+                    await this.saveWithConflictCheck();
+                },
+                modalClass: 'reading-menu',
+                size: 'wide'
+            }, 'Item numbers changed');
+        },
+        async saveWithConflictCheck() {
             if (!this.packlistTableStore) return;
             if (this.hasExternalConflict) {
                 this.$modal.confirm(
@@ -903,20 +1078,20 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
          * @param {string} alertKey - AppData key to clear after applying (e.g. 'cadSourceAlert')
          */
         applyItemChanges(item, changes, alertKey) {
-            const routeKey = this.appContext?.currentPath?.split('?')[0];
-            if (routeKey) {
-                undoRegistry.capture(this.packlistTableStore.data, routeKey, { type: 'restore' });
-            }
-            if (Array.isArray(changes)) {
-                changes.forEach(change => {
-                    if (change && change.n !== undefined) {
-                        item[change.n] = change.o;
-                    }
-                });
-            }
-            if (alertKey && item.AppData) {
-                delete item.AppData[alertKey];
-            }
+            const fields = (Array.isArray(changes) ? changes : []).filter(change => change && change.n !== undefined);
+            const before = fields.map(({ n }) => [n, item[n]]);
+            const alert = alertKey ? item.AppData?.[alertKey] : undefined;
+            return this.editWithLock(
+                () => {
+                    fields.forEach(({ n, o }) => { item[n] = o; });
+                    if (alertKey && item.AppData) delete item.AppData[alertKey];
+                },
+                () => {
+                    before.forEach(([n, value]) => { item[n] = value; });
+                    if (alert && item.AppData) item.AppData[alertKey] = alert;
+                },
+                { action: 'edit', undo: 'restore' }
+            );
         },
 
         /**
@@ -995,19 +1170,19 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
         },
 
         /**
-         * Show detailed modal for description mismatch alerts
+         * Show detailed modal for description mismatch alerts, and for the suggestion offered when the
+         * user changed a line's item number ('item changed': its suggestedDescription is the update)
          * @param {Object} item - The item with the mismatch
          * @param {Object} alert - The alert data
          */
         showDescriptionMismatchModal(item, alert) {
             // A variant line keeps its variant (CAB-004b) when its description is updated
-            const itemNumber = alert.variant || item['Extracted Item'] || 'Unknown';
+            const itemNumber = alert.to || alert.variant || item['Extracted Item'] || 'Unknown';
             const extractedQty = item['Extracted Qty'] || '1';
-            const matchPercentage = alert.score ? Math.round(alert.score * 100) : 0;
-            const inventoryDescription = alert.inventoryDescription || 'N/A';
-            
+            const newDescription = alert.suggestedDescription || `(${extractedQty}) ${itemNumber} ${alert.inventoryDescription || 'N/A'}`;
+
             const DescriptionMismatchComponent = {
-                props: ['item', 'alert', 'editMode', 'onUpdate'],
+                props: ['item', 'alert', 'editMode', 'onUpdate', 'onKeep'],
                 computed: {
                     packlistDescription() {
                         return this.alert.packlistDescription || this.item.Description || 'N/A';
@@ -1017,13 +1192,8 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                     }
                 },
                 methods: {
-                    updateDescription() {
-                        if (this.onUpdate) {
-                            this.onUpdate();
-                        }
-                        this.$emit('close-modal');
-                    },
-                    cancel() {
+                    choose(action) {
+                        action?.();
                         this.$emit('close-modal');
                     }
                 },
@@ -1038,21 +1208,20 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                             <div class="card purple">{{ inventoryDescription }}</div>
                         </div>
                         <div v-if="editMode" class="button-bar">
-                            <button @click="updateDescription">Update Description</button>
-                            <button @click="cancel" class="gray">Cancel</button>
+                            <button @click="choose(onUpdate)">Update Description</button>
+                            <button @click="choose(onKeep)" class="gray">Keep my text</button>
+                            <button @click="choose()" class="gray">Cancel</button>
                         </div>
                     </slot>
                 `
             };
-            
+
             this.$modal.custom(DescriptionMismatchComponent, {
                 item: item,
                 alert: alert,
                 editMode: this.editMode,
-                onUpdate: () => {
-                    const newDescription = `(${extractedQty}) ${itemNumber} ${inventoryDescription}`;
-                    this.applyItemChanges(item, [{ n: 'Description', o: newDescription }], 'descriptionAlert');
-                },
+                onUpdate: () => this.applyItemChanges(item, [{ n: 'Description', o: newDescription }], 'descriptionAlert'),
+                onKeep: () => this.keepDescription(item, itemNumber),
                 modalClass: 'reading-menu',
                 size: 'wide'
             }, `${itemNumber}`);
@@ -1128,8 +1297,21 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
         },
 
         highlightRows(selectedRows, shouldRemove = false) {
+            const rows = selectedRows.map(({ row }) => row).filter(Boolean);
+            const before = rows.map(row => row.metadata);
+            return this.editWithLock(
+                () => this.setHighlight(rows, shouldRemove),
+                () => rows.forEach((row, i) => {
+                    if (before[i] === undefined) delete row.metadata;
+                    else row.metadata = before[i];
+                }),
+                { action: 'highlight rows', undo: 'highlight' }
+            );
+        },
+
+        setHighlight(rows, shouldRemove) {
             // Toggle highlight class in metadata for selected rows
-            selectedRows.forEach(({ row }) => {
+            rows.forEach(row => {
                 if (row) {
                     const metadata = readRowMetadata(row);
 
@@ -1196,6 +1378,7 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                     :drag-id="'packlist-crates'"
                     :hide-group-members="true"
                     @refresh="handleRefresh"
+                    :lock-edit="lockTableEdit"
                     @cell-edit="handleCellEdit"
                     @new-row="handleAddCrate"
                     @on-save="handleSave"
@@ -1264,7 +1447,9 @@ async _reloadAfterPacklistAttachmentChange(packlistTitle) {
                                 :parent-search-value="$refs.mainTableComponent?.search?.debouncedValue?.value || ''"
                                 :showSearch="true"
                                 :showSelectionBubble="editMode"
-                                @cell-edit="(itemRowIdx, itemColKey, value) => { row.Items[itemRowIdx][itemColKey] = value; }"
+                                :lock-edit="lockTableEdit"
+                                @cell-edit="(itemRowIdx, itemColKey, value) => handleItemCellEdit(row, itemRowIdx, itemColKey, value)"
+                                @cell-blur="(itemRowIdx, itemColKey) => handleItemCellBlur(row, itemRowIdx, itemColKey)"
                                 @new-row="(positionData) => { handleAddItem(rowIndex, positionData); }"
                                 @inner-table-dirty="onInnerTableDirty"
                                 @row-options="handleRowOptions"

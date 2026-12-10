@@ -644,6 +644,43 @@ class packListUtils_uncached {
     }
 
     /**
+     * The inventory description to offer when a pack list line's item number was changed: the
+     * line's text still describes the item it named before.
+     * @param {Object} deps - Dependency decorator for tracking calls
+     * @param {string} previousText - The line's text before the change ('' for a new line)
+     * @param {string} text - The line's text now
+     * @returns {Promise<Object|null>} null when the item number (as written, so a variant counts)
+     *   didn't change, the text names no item, the item is a description-only tab's (its lines carry
+     *   no item number), the variant is undeclared, or the text already matches inventory. Else
+     *   { from, to, description (the line to offer: "(qty) ITEM inventory text"),
+     *   packlistDescription, inventoryDescription (both without quantity and item number),
+     *   textEdited (the rest of the text changed too) }
+     */
+    static async suggestDescriptionUpdate(deps, previousText, text) {
+        const current = await deps.call(PackListUtils.extractItemFromText, text);
+        if (!current.itemNumber) return null;
+        const to = current.variant || current.itemNumber;
+        const previous = previousText ? await deps.call(PackListUtils.extractItemFromText, previousText) : null;
+        const from = previous?.itemNumber ? (previous.variant || previous.itemNumber) : null;
+        if (to === from) return null;
+
+        const tab = await deps.call(InventoryUtils.getTabNameForItem, current.itemNumber);
+        const descriptionOnly = await deps.call(InventoryUtils.getPreferenceTabs, INVENTORY_TAB_PREFERENCES.descriptionOnly);
+        if (tab && descriptionOnly.includes(tab)) return null;
+
+        const match = await deps.call(PackListUtils.checkDescriptionMatch, current.itemNumber, text);
+        if (!match?.inventoryFound || match.undeclared || match.score >= 1) return null;
+        return {
+            from,
+            to,
+            description: `(${current.quantity}) ${to} ${match.inventoryDescription}`,
+            packlistDescription: match.packlistDescription,
+            inventoryDescription: match.inventoryDescription,
+            textEdited: !!previous && previous.description !== current.description
+        };
+    }
+
+    /**
      * Get item quantities summary for a project (transformed to table format)
      * THIS WILL NOT RETURN INVENTORY FOR ITEMS IN SUB-PACKLISTS WITH SUFFIXES
      * @param {Object} deps - Dependency decorator for tracking calls

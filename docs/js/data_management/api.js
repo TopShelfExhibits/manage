@@ -976,6 +976,30 @@ class Requests_uncached {
     }
 
     /**
+     * The alert offering the inventory description for a pack list line whose item number the
+     * user changed (PackListUtils.suggestDescriptionUpdate). The pack list page shows it in the
+     * line's descriptionAlert slot when the user leaves the cell, and lists it on Save.
+     * @param {Object} deps - Dependency decorator for tracking calls
+     * @param {string} previousText - The line's Description before the change ('' for a new line)
+     * @param {string} text - The line's Description now
+     * @returns {Promise<Object|null>} { type: 'item changed', severity, clickable, message, from, to,
+     *   suggestedDescription, packlistDescription, inventoryDescription, textEdited }, or null
+     */
+    static async suggestDescriptionUpdate(deps, previousText, text) {
+        const suggestion = await deps.call(PackListUtils.suggestDescriptionUpdate, previousText || '', text || '');
+        if (!suggestion) return null;
+        const { description, ...rest } = suggestion;
+        return {
+            type: 'item changed',
+            severity: SEVERITY.attention,
+            clickable: true,
+            message: `Item changed to ${suggestion.to}: update description?`,
+            ...rest,
+            suggestedDescription: description
+        };
+    }
+
+    /**
      * Check a pack list line's variant quantities (PackListUtils.checkVariantLevel) and return an
      * alert: a declared variant that runs short or has no spare, or a base line whose unmodified
      * pieces run short (a soft warning). Tabs in InventorySuppressCategoryAnalysis are skipped.

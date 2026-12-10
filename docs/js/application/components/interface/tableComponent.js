@@ -262,7 +262,17 @@ export const tableRowSelectionState = Vue.reactive({
             this.cancelClipboard();
             return false;
         }
+        return this.asEdit(this.dragId, () => this._pasteClipboard(dropTarget));
+    },
 
+    // A change to rows goes through the edit gate of the tables taking part (their lockEdit prop:
+    // the page's editWithLock); tables without one apply it directly. Returns apply()'s result.
+    asEdit(dragId, apply) {
+        const table = (this.activeTables.get(dragId) || []).find(instance => instance.lockEdit);
+        return table ? table.runEdit(apply) : apply();
+    },
+
+    _pasteClipboard(dropTarget) {
         const isCut = this.clipboardMode === 'cut';
         // Same-route cut behaves like drag-drop: move originals without marking for deletion
         const shouldMove = isCut && this.clipboardSourceRoute === this.currentRouteKey;
@@ -984,7 +994,11 @@ export const tableRowSelectionState = Vue.reactive({
             //console.log('No selections to mark for deletion');
             return;
         }
-        
+        const { dragId } = this.selections.values().next().value;
+        this.asEdit(dragId, () => this._markSelected(Value));
+    },
+
+    _markSelected(Value) {
         // Capture state for undo before marking for deletion
         if (Value && this.currentRouteKey) {
             const arraysToCapture = new Set();
@@ -1103,7 +1117,10 @@ export const tableRowSelectionState = Vue.reactive({
             this.stopDrag();
             return false;
         }
-        
+        return this.asEdit(this.dragId, () => this._dropRows(dropTarget));
+    },
+
+    _dropRows(dropTarget) {
         // Capture state before drag mutation for undo
         // Need to capture ALL arrays involved: both source arrays and target array
         if (this.currentRouteKey) {
@@ -1580,9 +1597,17 @@ export const TableComponent = {
         cellDisabled: {
             type: Function,
             default: null
+        },
+        // The page's edit gate for row changes the table makes itself (drop, paste, mark for
+        // deletion, group): lockEdit(apply) applies the change at once and takes the page's lock
+        // behind it, putting the change back if the lock is refused (editLock.js editWithLock)
+        lockEdit: {
+            type: Function,
+            default: null
         }
     },
-    emits: ['refresh', 'cell-edit', 'cell-commit', 'new-row', 'inner-table-dirty', 'on-save', 'row-options', 'row-action'],
+    // cell-blur(rowIndex, key): focus left an editable cell in batch edit mode
+    emits: ['refresh', 'cell-edit', 'cell-commit', 'cell-blur', 'new-row', 'inner-table-dirty', 'on-save', 'row-options', 'row-action'],
     setup(props, { emit }) {
         const appContext = Vue.inject('appContext');
         // Initialize search composable
@@ -1763,7 +1788,8 @@ export const TableComponent = {
         isLoading() {
             this.$nextTick(() => this.recompareEdits());
         },
-        draggable() {
+        draggable(value) {
+            this.setDragRegistration(value);
             this.$nextTick(() => this.recompareEdits());
         },
         groupVisibilityOverride(val) {
@@ -2364,12 +2390,7 @@ export const TableComponent = {
         // Listen for keyboard shortcuts (Escape, Delete)
         document.addEventListener('keydown', this.handleEscapeKey);
 
-        // Register draggable tables for external paste handling
-        if (this.draggable) {
-            tableRowSelectionState.registerTable(this.dragId, this);
-            this._handleExternalPaste = this._handleExternalPaste.bind(this);
-            document.addEventListener('paste', this._handleExternalPaste);
-        }
+        this.setDragRegistration(this.draggable);
         
         // Set up sticky header positioning (only for tables with showHeader enabled)
         // Nested tables with showHeader=false don't need sticky headers
@@ -2457,11 +2478,7 @@ export const TableComponent = {
         document.removeEventListener('click', this.handleOutsideClick);
         document.removeEventListener('keydown', this.handleEscapeKey);
 
-        // Deregister from external paste system
-        if (this.draggable) {
-            tableRowSelectionState.unregisterTable(this.dragId, this);
-            if (this._handleExternalPaste) document.removeEventListener('paste', this._handleExternalPaste);
-        }
+        this.setDragRegistration(false);
 
         // Clean up any active click state
         this.resetClickState();
@@ -2806,7 +2823,10 @@ export const TableComponent = {
                 .filter(({ row, sourceArray }) => !!row && !!sourceArray);
 
             if (selectedRowsSnapshot.length === 0) return;
+            this.runEdit(() => this._groupUnderNewMaster(targetIndex, selectedRowsSnapshot));
+        },
 
+        _groupUnderNewMaster(targetIndex, selectedRowsSnapshot) {
             if (tableRowSelectionState.currentRouteKey) {
                 const arraysToCapture = new Set([this.data]);
                 selectedRowsSnapshot.forEach(({ sourceArray }) => arraysToCapture.add(sourceArray));
@@ -3047,9 +3067,36 @@ export const TableComponent = {
             const editor = event.currentTarget?.querySelector?.('[contenteditable], input[type="number"], .number-arithmetic input');
             editor?.focus({ preventScroll: true });
         },
-        // Leaving a batch cell ends its undo step
-        handleCellBlur() {
-            if (this.isBatchEditing) this.batchEdits.endEdit();
+        // Leaving a batch cell ends its undo step. Leaving one of this table's own editable cells
+        // (not a nested table's, and not for somewhere else in the same cell) reports cell-blur.
+        handleCellBlur(rowIndex, column, event) {
+            if (!this.isBatchEditing) return;
+            this.batchEdits.endEdit();
+            const cell = event?.currentTarget;
+            if (!column?.editable || !cell || event.target?.closest?.('td') !== cell || cell.contains(event.relatedTarget)) return;
+            this.$emit('cell-blur', rowIndex, column.key);
+        },
+        // A draggable table takes part in the shared row operations (external paste, drops and the
+        // edit gate: tableRowSelectionState.asEdit) while it is draggable, including a table that
+        // becomes draggable after mounting (a page entering edit mode in place)
+        setDragRegistration(on) {
+            if (!!on === !!this._dragRegistered) return;
+            this._dragRegistered = !!on;
+            if (on) {
+                tableRowSelectionState.registerTable(this.dragId, this);
+                document.addEventListener('paste', this._handleExternalPaste);
+            } else {
+                tableRowSelectionState.unregisterTable(this.dragId, this);
+                document.removeEventListener('paste', this._handleExternalPaste);
+            }
+        },
+        // Make a row change through the page's edit gate (lockEdit), or directly without one.
+        // Returns apply()'s result: the gate applies it at once, before taking the lock.
+        runEdit(apply) {
+            if (!this.lockEdit) return apply();
+            let result;
+            this.lockEdit(() => { result = apply(); });
+            return result;
         },
         // Recompare the changed cells after rows change (editable main-table columns)
         recompareEdits() {
@@ -4457,7 +4504,7 @@ export const TableComponent = {
                                     :class="[getCellClass(row[column.key], column, idx), getStickyColProps(column)?.stickyClass, cellStateClass(row, idx, column)]"
                                     :style="getStickyColProps(column)?.stickyStyle"
                                     @click="handleEditableCellContainerClick(column, $event)"
-                                    @focusout="handleCellBlur"
+                                    @focusout="handleCellBlur(idx, column, $event)"
                                 >
                                     <div :class="['table-cell-container', { 'search-match': hasSearchMatch(row[column.key], column), 'search-active-result': hasSearchMatch(row[column.key], column) && searchMatchIndexMap.get(idx) === search.searchIndex.value - 1 }]">
                                         <!-- Editable number: the saved value (click to revert) while changed, then the input (+ or - starts a calculation) -->

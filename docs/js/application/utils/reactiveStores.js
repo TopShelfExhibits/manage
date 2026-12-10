@@ -426,6 +426,28 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
         if (!byArgs.has(key)) byArgs.set(key, new Map());
         byArgs.get(key).set(item, parentItem);
     }
+    // Run one analysis step on one row from its current values, outside a full analysis (targeted
+    // re-analysis, reanalyzeRow); the result is written over the old one
+    async function runTargetedJob({ config, item, parentItem }) {
+        if (!item.AppData) item.AppData = {};
+        try {
+            const inputValue = findSourceValue(item, config.sourceColumns, parentItem, config.extractColumnsAsObject);
+            if (inputValue === null && !config.passFields) return;
+            const apiParams = [analysisInput(config, item, inputValue), ...(config.additionalParams || [])];
+            recordAnalysisKey(config, apiParams, item, parentItem);
+            const result = await PriorityQueue.enqueue(
+                config.apiFunction,
+                apiParams,
+                config.priority !== undefined ? config.priority : priorities.analysis,
+                { label: config.label || config.resultKey, type: 'analysis', resultKey: config.resultKey, essential: config.essential !== false, store: 'reactive', targeted: true }
+            );
+            storeAnalysisResult(item, config, result);
+        } catch (error) {
+            console.error(`[TargetedAnalysis] Error in ${config.label || config.resultKey}:`, error);
+            storeAnalysisError(item, config, error);
+        }
+    }
+
     // Targets waiting for a running full analysis: config id → Set(argsString | '*')
     let pendingTargets = new Map();
     let targetedChain = Promise.resolve();
@@ -1263,29 +1285,26 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
                 const BATCH = 10;
                 for (let i = 0; i < jobs.length; i += BATCH) {
                     if (this.isReloadingMainData) return; // rows are being replaced
-                    await Promise.all(jobs.slice(i, i + BATCH).map(async ({ config, item, parentItem }) => {
-                        if (!item.AppData) item.AppData = {};
-                        try {
-                            const inputValue = findSourceValue(item, config.sourceColumns, parentItem, config.extractColumnsAsObject);
-                            if (inputValue === null && !config.passFields) return;
-                            const apiParams = [analysisInput(config, item, inputValue), ...(config.additionalParams || [])];
-                            recordAnalysisKey(config, apiParams, item, parentItem);
-                            const result = await PriorityQueue.enqueue(
-                                config.apiFunction,
-                                apiParams,
-                                config.priority !== undefined ? config.priority : priorities.analysis,
-                                { label: config.label || config.resultKey, type: 'analysis', resultKey: config.resultKey, essential: config.essential !== false, store: 'reactive', targeted: true }
-                            );
-                            storeAnalysisResult(item, config, result);
-                        } catch (error) {
-                            console.error(`[TargetedAnalysis] Error in ${config.label || config.resultKey}:`, error);
-                            storeAnalysisError(item, config, error);
-                        }
-                    }));
+                    await Promise.all(jobs.slice(i, i + BATCH).map(runTargetedJob));
                 }
             };
             targetedChain = targetedChain.then(run, run);
             return targetedChain;
+        },
+        /**
+         * Re-run some of one row's analysis steps, in the order given (a later step can read an
+         * earlier one's column), from the row's current values: a page calls it after the user
+         * changes a value the steps read. Results are written over the old ones.
+         * @param {Object} item - The row (a store row, or a nested row inside one)
+         * @param {Object|null} parentItem - The row holding a nested row, else null
+         * @param {string[]} ids - The steps' result keys (resultKey or targetColumn)
+         */
+        async reanalyzeRow(item, parentItem, ids) {
+            for (const id of ids) {
+                if (this.isReloadingMainData) return; // rows are being replaced
+                const config = this.analysisConfig?.find(c => analysisConfigId(c) === id);
+                if (config) await runTargetedJob({ config, item, parentItem });
+            }
         },
         async handleInvalidation() {
             // Block during save: the invalidation cascade fires synchronously inside the save's PriorityQueue

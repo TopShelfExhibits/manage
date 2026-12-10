@@ -41,7 +41,7 @@ import { commitInventoryProposal, saveToProposal, proposalTableStore, sendEditsT
 import { hasQuantityChanges } from '../application/components/content/InventoryTable.js';
 import { evaluateArithmetic } from '../application/components/interface/cells.js';
 import { balancedSplit } from '../application/components/interface/buttonBar.js';
-import { sortKeyFor, compareSortKeys } from '../application/components/interface/tableComponent.js';
+import { sortKeyFor, compareSortKeys, TableComponent, tableRowSelectionState } from '../application/components/interface/tableComponent.js';
 import { resolveWorkSettings, workHours, workDay, workMonth, workDone, projectWork } from '../data_management/utils/work-projection.js';
 import { resolveView, resolveAction, pickView, mergeView, matchesKeyPattern, setViewWarningHandler, withRegistryDefaults, searchTiers } from '../application/utils/views/resolveView.js';
 import { SEARCH_LIMITS, searchWords, matchRow, matchRows, makeHighlighter } from '../application/utils/views/searchMatch.js';
@@ -2987,6 +2987,56 @@ test('DESCRIPTION MATCH', 'unrelated description returns non-null alert', async 
     if (!result.type) throw new Error('alert must have a type field');
 });
 
+// ── Description Update Suggestions ───────────────────────────────────────────
+// suggestDescriptionUpdate(previousText, text): the pack list offers the new item's inventory
+// description when the user changes a line's item number. FakeGoogle inventory:
+//   TABLE-001 'Conference room table black 30 x 76 x 30', TABLE-002 'Glass-top square end table
+//   w/ metal bases 18x18x16' (FURNITURE); CAB-005 'Tall gray storage cabinet' declaring
+//   CAB-005b 'with locking doors' (CABINETS); ADD-001 in ADDITIONS, an InventoryDescriptionOnly tab.
+
+const TABLE_001_LINE = '(2) TABLE-001 Conference room table black 30 x 76 x 30';
+const TABLE_002_TEXT = 'Glass-top square end table w/ metal bases 18x18x16';
+
+test('DESCRIPTION UPDATE SUGGESTIONS', 'item number changed, text unchanged', async () => {
+    const result = await Requests.suggestDescriptionUpdate(TABLE_001_LINE, '(2) TABLE-002 Conference room table black 30 x 76 x 30');
+    assertEqual(result, {
+        type: 'item changed',
+        severity: 'attention',
+        clickable: true,
+        message: 'Item changed to TABLE-002: update description?',
+        from: 'TABLE-001',
+        to: 'TABLE-002',
+        packlistDescription: 'Conference room table black 30 x 76 x 30',
+        inventoryDescription: TABLE_002_TEXT,
+        textEdited: false,
+        suggestedDescription: `(2) TABLE-002 ${TABLE_002_TEXT}`
+    }, 'suggestion for TABLE-001 → TABLE-002');
+});
+
+test('DESCRIPTION UPDATE SUGGESTIONS', 'item number and text both changed', async () => {
+    const result = await Requests.suggestDescriptionUpdate(TABLE_001_LINE, '(2) TABLE-002 my own words');
+    assertEqual([result?.to, result?.textEdited, result?.suggestedDescription], ['TABLE-002', true, `(2) TABLE-002 ${TABLE_002_TEXT}`], 'text edited too');
+});
+
+test('DESCRIPTION UPDATE SUGGESTIONS', 'a new line given an item number', async () => {
+    const result = await Requests.suggestDescriptionUpdate('', '(1) TABLE-002');
+    assertEqual([result?.from, result?.to, result?.textEdited, result?.suggestedDescription], [null, 'TABLE-002', false, `(1) TABLE-002 ${TABLE_002_TEXT}`], 'empty line');
+});
+
+test('DESCRIPTION UPDATE SUGGESTIONS', 'a variant keeps its variant and description', async () => {
+    const result = await Requests.suggestDescriptionUpdate('(1) CAB-005 Tall gray storage cabinet', '(1) CAB-005b Tall gray storage cabinet');
+    assertEqual([result?.from, result?.to, result?.suggestedDescription], ['CAB-005', 'CAB-005b', '(1) CAB-005b Tall gray storage cabinet with locking doors'], 'CAB-005 → CAB-005b');
+});
+
+test('DESCRIPTION UPDATE SUGGESTIONS', 'no suggestion', async () => {
+    const none = (previous, text) => Requests.suggestDescriptionUpdate(previous, text);
+    assertEqual(await none(TABLE_001_LINE, '(2) TABLE-001 black table'), null, 'same item, text edited');
+    assertEqual(await none(TABLE_001_LINE, `(1) TABLE-002 ${TABLE_002_TEXT}`), null, 'text already matches the new item');
+    assertEqual(await none('(1) CAB-005 Tall gray storage cabinet', '(1) CAB-005C Tall gray storage cabinet'), null, 'undeclared variant');
+    assertEqual(await none('', '(1) ADD-001 Custom Branded Tablecloth, blue'), null, 'description-only tab');
+    assertEqual(await none(TABLE_001_LINE, 'loose hardware'), null, 'no item number');
+});
+
 // ── Group 32: Inventory Level Check ──────────────────────────────────────────
 // checkInventoryLevel returns null for items in skipped tabs and an alert for shortages.
 // FURNITURE is in InventorySuppressCategoryAnalysis preference; TABLE-001 maps to FURNITURE.
@@ -5548,6 +5598,31 @@ test('VIEWS SORT', 'plain numbers sort as numbers, never as dates', async () => 
     assertEqual(sorted(['3/5/2026', '2026-01-10', '12/1/2025'], { key: 'date' }, 'asc'), ['12/1/2025', '2026-01-10', '3/5/2026'], 'dates still by date');
 });
 
+// ── Table edit gate ──────────────────────────────────────────────────────────
+// Row changes a draggable table makes itself (drop, paste, mark for deletion, group) go through
+// the page's edit gate (TableComponent lockEdit: the pack list's editWithLock). A table without
+// one applies them directly.
+test('TABLE EDIT GATE', 'shared row changes go through the registered table\'s gate', async () => {
+    const calls = [];
+    const table = { lockEdit: (apply) => { calls.push('gate'); apply(); }, runEdit: TableComponent.methods.runEdit };
+    const rows = [{ name: 'a' }, { name: 'b' }];
+    tableRowSelectionState.registerTable('gate-test', table);
+    try {
+        const result = tableRowSelectionState.asEdit('gate-test', () => { calls.push('apply'); return 7; });
+        assertEqual([result, calls], [7, ['gate', 'apply']], 'apply runs inside the gate; its result comes back');
+        assertEqual(tableRowSelectionState.asEdit('no-gate-test', () => 3), 3, 'without a gate: applied directly');
+
+        calls.length = 0;
+        tableRowSelectionState.clearAll();
+        tableRowSelectionState.addRow(1, rows, 'gate-test');
+        tableRowSelectionState.markSelectedForDeletion(true);
+        assertEqual([calls, readRowMetadata(rows[1]).deletion, readRowMetadata(rows[0]).deletion], [['gate'], { marked: true }, undefined], 'Delete marks through the gate');
+    } finally {
+        tableRowSelectionState.clearAll();
+        tableRowSelectionState.unregisterTable('gate-test', table);
+    }
+});
+
 test('VIEWS COLOR', 'colour rules: auto numbers/dates, value, literal; rowColor fallback', async () => {
     assertEqual(applyColorRule('auto', -1, { format: 'number' }), 'red', 'negative');
     assertEqual(applyColorRule('auto', 0, { format: 'number' }), 'orange', 'zero');
@@ -6532,6 +6607,22 @@ test('TARGETED ANALYSIS', 'a key no row produced re-runs nothing', async () => {
     invalidateCache([{ namespace: 'api', methodName: '__taAnalyze', args: ['zulu'] }]);
     await new Promise(r => setTimeout(r, 500));
     assertEqual({ ...taCalls }, {}, 'no calls');
+});
+
+// The pack list re-runs a line's item steps when the user leaves its Description (reanalyzeRow)
+test('TARGETED ANALYSIS', 'reanalyzeRow re-runs the named steps from the row as it is now', async () => {
+    const store = await taSetup();
+    const row = store.data.find(r => r.name === 'charlie');
+    Object.keys(taCalls).forEach(k => delete taCalls[k]);
+    try {
+        row.name = 'delta';
+        await store.reanalyzeRow(row, null, ['ta', 'no-such-step']);
+        assertEqual([taValueOf(store, 'delta'), { ...taCalls }], ['v-delta', { delta: 1 }], 'delta analyzed once; unknown step ignored');
+    } finally {
+        row.name = 'charlie';
+        await store.reanalyzeRow(row, null, ['ta']);
+    }
+    assertEqual(taValueOf(store, 'charlie'), 'v-charlie', 'charlie restored');
 });
 
 // ── Shortage alerts, persisted results, date rollover ────────────────────────
