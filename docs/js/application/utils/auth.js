@@ -19,6 +19,7 @@ export { AUTH_STATUS, isAuthError, isNetworkError, isIntegrityError } from '../.
 export const authState = Vue.reactive({
     status: AUTH_STATUS.SIGNED_OUT,
     reason: null,
+    renewing: false,   // a renewal requests wait on is taking a moment (AuthSession.state.renewing)
     isAuthenticated: false,
     isLoading: false,
     user: null,
@@ -48,8 +49,9 @@ onConnectionChange((state, { reconnected }) => {
  * @returns {{admin: boolean, inventory: boolean, packlists: boolean, schedule: boolean, loaded: boolean}}
  */
 export function editAccess() {
-    const rows = getPreferencesStore().originalData;
-    const loaded = Array.isArray(rows) && rows.length > 0 && !!authState.user?.email;
+    // Signed out, the preference rows aren't read: a load now could only fail for want of a token
+    const rows = authState.user?.email ? getPreferencesStore().originalData : null;
+    const loaded = Array.isArray(rows) && rows.length > 0;
     return { ...resolveEditAccess(loaded ? rows : null, loaded ? authState.user.email : null), loaded };
 }
 
@@ -79,8 +81,12 @@ function permissionsWarning(missing) {
     return `Please log out and back in, and grant every permission Google asks for: ${names}.`;
 }
 
-/** The session changed: mirror it, and resume what paused while it wasn't active */
-function syncFromSession(session) {
+/**
+ * The session changed: mirror it, and resume what paused while it wasn't active. Stores whose load
+ * failed for want of a token reload as soon as it is active, during start-up too (a renewal that
+ * ends while Auth.initialize waits). The cache poller starts once start-up is done.
+ */
+export function syncFromSession(session) {
     const email = session.status === AUTH_STATUS.SIGNED_OUT ? null : session.email;
     if (authState.user?.email && email && email !== authState.user.email) {
         // Another account signed in on this page: start clean, as after a logout
@@ -90,14 +96,15 @@ function syncFromSession(session) {
     const wasActive = authState.status === AUTH_STATUS.ACTIVE;
     authState.status = session.status;
     authState.reason = session.reason;
+    authState.renewing = !!session.renewing;
     authState.error = session.error;
     authState.permissionsWarning = permissionsWarning(session.missingScopes);
     if (!email) authState.user = null;
     else if (authState.user?.email !== email) authState.user = { email, name: email.split('@')[0] || 'User' };
     authState.isAuthenticated = !!email;
-    if (!wasActive && session.status === AUTH_STATUS.ACTIVE && authState.isInitialized) {
+    if (!wasActive && session.status === AUTH_STATUS.ACTIVE) {
         reloadErrorStores();
-        restartCacheTimestampPoller();
+        if (authState.isInitialized) restartCacheTimestampPoller();
     }
 }
 

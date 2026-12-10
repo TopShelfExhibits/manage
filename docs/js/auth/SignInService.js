@@ -15,6 +15,10 @@ import { requestError } from './authStatus.js';
 
 const SERVICE_URL = window.APP_CONFIG?.AUTH_BROKER_URL || '';
 const TIMEOUT_MS = 60 * 1000;   // Apps Script can take seconds to wake, and the network can be slow
+// A renewal keeps every request waiting, and it is safe to send again (the service repeats its
+// answer), so a stalled one is cut short and retried: a slow wake still fits, and a hung
+// connection reaches the retry, then the session banner, in under a minute
+const REFRESH_TIMEOUT_MS = 20 * 1000;
 const RETRY_MS = 2000;          // a session action with no readable answer is sent once more after this
 
 export class SignInService {
@@ -27,12 +31,12 @@ export class SignInService {
      * answer came back: fetch's TypeError or a TimeoutError (no connection), an HTTP error status,
      * or an error page in place of JSON (502). The errors classify like Google's (classifyError).
      */
-    static async post(body) {
+    static async post(body, timeoutMs = TIMEOUT_MS) {
         if (!SERVICE_URL) throw requestError('The sign-in service is not set up for this site (APP_CONFIG.AUTH_BROKER_URL).', 503);
         const response = await fetch(SERVICE_URL, {
             method: 'POST',
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout?.(TIMEOUT_MS)
+            signal: AbortSignal.timeout?.(timeoutMs)
         });
         if (!response.ok) throw requestError(`The sign-in service answered ${response.status}.`, response.status);
         const text = await response.text();
@@ -53,14 +57,15 @@ export class SignInService {
      * other throw means it couldn't be reached; its own failure (SERVER_ERROR) counts as that.
      */
     static async request(body) {
+        const timeoutMs = body.action === 'refresh' ? REFRESH_TIMEOUT_MS : TIMEOUT_MS;
         let answer;
         try {
-            answer = await this.post(body);
+            answer = await this.post(body, timeoutMs);
         } catch (error) {
             console.warn(`[SignInService] ${body.action} failed (${error.name}: ${error.message}); trying once more`);
             await new Promise(resolve => setTimeout(resolve, RETRY_MS));
             try {
-                answer = await this.post(body);
+                answer = await this.post(body, timeoutMs);
             } catch (retryError) {
                 const timedOut = retryError.name === 'TimeoutError' || retryError.name === 'AbortError';
                 throw new Error(timedOut ? 'The sign-in service took too long to answer.' : 'Could not reach the sign-in service.');

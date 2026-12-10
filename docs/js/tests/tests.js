@@ -36,7 +36,7 @@ import { refreshAppData } from './fakeGoogleDevTools.js';
 import { isCheckedValue } from '../data_management/utils/checkbox-values.js';
 import { useBatchEdits, useInstantEdits } from '../application/utils/cellEdits.js';
 import { CacheInvalidationBus, ApplicationUtils, ProductionUtils, triggerCachePoll, cutoffSettled, wrapMethods, stampDataChange, Database, DEFAULT_INVENTORY_MAPPING, EditHistoryUtils, InventoryUtils, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, resolveInventoryNoteMaxLength, readRowMetadata, writeRowMetadata, checkDateRollover, clearCache, invalidateCache, resolveSheetMapping, parseThumbnails, parseThumbnailEntries, serializeThumbnailEntries, addThumbnails, removeThumbnailAt, setPrimaryThumbnail, setThumbnailNote, setThumbnailCrop, primaryThumbnailValue, thumbnailKey } from '../data_management/index.js';
-import { authState } from '../application/utils/auth.js';
+import { authState, syncFromSession } from '../application/utils/auth.js';
 import { commitInventoryProposal, saveToProposal, proposalTableStore, sendEditsToProposal, createProposal, splitProposal, mergeIntoProposal, saveProposalEdits, setProposalArchived } from '../application/utils/inventoryProposals.js';
 import { hasQuantityChanges } from '../application/components/content/InventoryTable.js';
 import { evaluateArithmetic } from '../application/components/interface/cells.js';
@@ -60,7 +60,7 @@ import { todayISOString, setTestToday, startOfTodayMs, resolveShortageAlertDays,
 import { instantWriteEntry, identityKey, cellKey, joinKey } from '../data_management/utils/instant-write-config.js';
 import { estimateShipDate, scheduleRowDate } from '../data_management/utils/ship-date.js';
 import { parseA1Range, gridNeeded, clipRangeToGrid, isGridLimitError } from '../google_sheets_services/gridRanges.js';
-import { AUTH_STATUS, classifyError, isAuthError, isNetworkError, isIntegrityError } from '../auth/authStatus.js';
+import { AUTH_STATUS, classifyError, isAuthError, isNetworkError, isIntegrityError, authRequiredError } from '../auth/authStatus.js';
 import { GoogleSheetsService as RealSheetsService } from '../google_sheets_services/GoogleSheetsData.js';
 import { networkState, CONNECTION, trackRequest, checkConnection, onConnectionChange, resetConnection } from '../data_management/utils/networkState.js';
 import { SEVERITY, remainingSeverity } from '../data_management/utils/severity.js';
@@ -235,6 +235,63 @@ test('AUTH', 'the service unreachable: an expired token turns needs-user instead
     FakeSignInService.available = true;
     assertEqual([error?.code, AuthSession.state.status, AuthSession.state.reason, FakeSignInWindow.windowsOpened - windows], ['AUTH_REQUIRED', AUTH_STATUS.NEEDS_USER, 'unavailable', 0], 'needs-user, no window');
     assertEqual([await AuthSession.renew(), AuthSession.state.status, FakeSignInWindow.windowsOpened - windows], [true, AUTH_STATUS.ACTIVE, 0], 'Try again renews with no window');
+});
+
+// A renewal that keeps requests waiting (the token has run out) shows the session banner's
+// "Renewing your sign-in…" after RENEW_NOTICE_MS; one made ahead of time (minutes left) shows nothing
+test('AUTH', 'a renewal requests wait on says so after a moment; one ahead of time never does', async () => {
+    await _freshSession();
+    const noticeMs = AuthSession.RENEW_NOTICE_MS;
+    AuthSession.RENEW_NOTICE_MS = 30;
+    FakeSignInService.refreshDelayMs = 250;
+    const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    try {
+        _expireToken();
+        const waiting = AuthSession.getToken();
+        await pause(120);
+        const during = [AuthSession.state.renewing, AuthSession.state.status];
+        await waiting;
+        assertEqual([during, AuthSession.state.renewing, AuthSession.state.status], [[true, AUTH_STATUS.ACTIVE], false, AUTH_STATUS.ACTIVE], 'renewing while requests wait, cleared after');
+
+        AuthSession._token.expiresAt = Date.now() + 5 * 60 * 1000;
+        const early = AuthSession._renew();
+        await pause(120);
+        const earlyDuring = AuthSession.state.renewing;
+        assertEqual([earlyDuring, await early, AuthSession.state.renewing], [false, true, false], 'a renewal ahead of time: no notice');
+    } finally {
+        AuthSession.RENEW_NOTICE_MS = noticeMs;
+        FakeSignInService.refreshDelayMs = 0;
+    }
+});
+
+// The nav's admin check used to load the preference rows before sign-in; when the start-up renewal
+// then ended during Auth.initialize, the failed store was never reloaded (edit access stayed off).
+// A store that failed for want of a token now reloads as soon as the session is active.
+test('AUTH', 'a store that failed for want of a token reloads when the session turns active, during start-up too', async () => {
+    let signedIn = false;
+    class AuthProbeApi {
+        static async __authProbe() {
+            if (!signedIn) throw authRequiredError();
+            return [{ probe: 'loaded' }];
+        }
+    }
+    const api = wrapMethods(AuthProbeApi, 'api', ['__authProbe']);
+    const store = getReactiveStore(api.__authProbe, null, []);
+    const waitFor = async (cond) => { for (let i = 0; i < 160 && !cond(); i++) await new Promise(r => setTimeout(r, 25)); return cond(); };
+    assertEqual(await waitFor(() => !store.isLoading && !!store.error), true, 'the signed-out load failed');
+    assertEqual(store.error, 'Sign in again to load this data.', 'its error');
+
+    const saved = { status: authState.status, reason: authState.reason, user: authState.user, isAuthenticated: authState.isAuthenticated, isInitialized: authState.isInitialized, renewing: authState.renewing };
+    try {
+        // Start-up: Auth.initialize still waiting on the renewal, which now succeeds
+        Object.assign(authState, { status: AUTH_STATUS.SIGNED_OUT, user: null, isAuthenticated: false, isInitialized: false });
+        signedIn = true;
+        syncFromSession({ status: AUTH_STATUS.ACTIVE, email: 'test@example.com', reason: null, missingScopes: [], renewing: false });
+        assertEqual(await waitFor(() => !store.isLoading && store.data.length === 1), true, 'reloaded');
+        assertEqual([store.error, store.data[0].probe], [null, 'loaded'], 'loaded after sign-in');
+    } finally {
+        Object.assign(authState, saved);
+    }
 });
 
 test('AUTH', 'classifyError tells sign-in, access, quota and network failures apart', async () => {

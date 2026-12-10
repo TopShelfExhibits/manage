@@ -59,8 +59,9 @@ function _unquoteSheetName(name) {
 // ── Sign-in fakes: the real session (js/auth/AuthSession.js) runs over these on localhost ──
 // services.js passes fakeSignIn to AuthSession.use. Tests read the counters: each window the
 // session opens (FakeSignInWindow.windowsOpened), each renewal through the service
-// (FakeSignInService.refreshCount). They end the service's sessions (endSessions) or make it
-// unreachable (available = false). Tokens live in memory, so localhost starts signed out.
+// (FakeSignInService.refreshCount). They end the service's sessions (endSessions), make it
+// unreachable (available = false) or slow to renew (refreshDelayMs). Tokens live in memory, so
+// localhost starts signed out.
 
 function _signInDelay(ms) {
     return _delaysEnabled ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
@@ -69,6 +70,7 @@ function _signInDelay(ms) {
 /** The sign-in service (apps-script/auth-broker): sessions, renewals, and sign-out */
 export class FakeSignInService {
     static available = true;
+    static refreshDelayMs = 0;   // tests: a renewal that takes this long (a slow or stalled service)
     static refreshCount = 0;
     static _sessions = new Set();
     static _issued = 0;
@@ -87,6 +89,7 @@ export class FakeSignInService {
             return this._answer(session);
         }
         if (body.action === 'refresh') {
+            if (this.refreshDelayMs) await new Promise(resolve => setTimeout(resolve, this.refreshDelayMs));
             if (!this._sessions.has(body.session)) throw Object.assign(new Error('Your sign-in has ended.'), { refusal: 'SESSION_ENDED' });
             this.refreshCount++;
             return this._answer(body.session);

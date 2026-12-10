@@ -25,6 +25,7 @@ How sign-in works, how to set up the sign-in service, and what protects what.
 | Keeping the token | A background `fetch` to the service about 10 minutes before expiry. No window, and it works in hidden tabs. |
 | The service ends the session (revoked, idle 30 days, reused secret) | The banner says "Your sign-in has ended". Its click opens Google's sign-in in a popup, so the page and unsaved work stay. |
 | The service is unreachable | Retries every minute, when the tab shows again, and when the connection comes back. The banner says so and offers "Try again". |
+| A renewal requests wait on is slow (the token has run out, e.g. after the computer slept or restarted) | The session stays `active` while it runs, and every request waits on it. After 3 s (`AuthSession.RENEW_NOTICE_MS`, `state.renewing`) the banner says "Renewing your sign-in… The data shown may be out of date until it finishes." It clears when the renewal ends, or gives way to the banners above. A renewal ahead of time, with minutes left on the token, shows nothing. |
 
 **Page load, in order:**
 1. Finish a sign-in that just came back from Google.
@@ -32,7 +33,9 @@ How sign-in works, how to set up the sign-in service, and what protects what.
 3. Else renew through the service (a fetch).
 4. Else, on a device someone signed in on (`last_email`), try once per tab to sign in without a click: a redirect with `prompt=none`, and `auth_silent_tried` in sessionStorage. It is skipped while `networkState` says offline. With a live Google session and the app already allowed, Google sends the user straight back signed in. If Google needs the user, or the service has no refresh token for the account, the page quietly shows the sign-in card. Logging out forgets `last_email`, so a logout stays a logout.
 
-**Slow networks:** calls to the service time out after 60 s. A session action with no readable answer (timed out, cut off, or an error page in place of JSON, whose first 300 characters go to the console) is sent once more. Repeating a renewal is safe within the two-minute grace. A sign-in exchange that still gets no answer asks the user to log in again, because Google's code is single-use. Dropbox reads go through the request gate instead, with its backoff.
+While the page waits on these steps nothing loads: the nav's admin check (`editAccess`) reads the preference rows only once someone is signed in. A store that failed for want of a token reloads as soon as the session is active, during start-up too (`syncFromSession`); the cache poller starts once start-up is done.
+
+**Slow networks:** a renewal (`refresh`) times out after 20 s, since every request waits on it and it is safe to send again; a hung one reaches the retry, then the banner, in under a minute. Other calls to the service time out after 60 s. A session action with no readable answer (timed out, cut off, or an error page in place of JSON, whose first 300 characters go to the console) is sent once more. Repeating a renewal is safe within the two-minute grace. A sign-in exchange that still gets no answer asks the user to log in again, because Google's code is single-use. Dropbox reads go through the request gate instead, with its backoff.
 
 **Statuses** (`AUTH_STATUS`, `authStatus.js`): `signed-out`, `active`, or `needs-user` (signed in, but only the user's click can get a new token). `reason` is `ended` (the service ended the session, or another tab signed out) or `unavailable` (the service can't be reached).
 
@@ -43,7 +46,7 @@ How sign-in works, how to set up the sign-in service, and what protects what.
 - **One error test.** `classifyError` (`authStatus.js`) returns `auth`, `permission`, `quota`, `network` or `other`. A 403 for a sheet that isn't shared is `permission`: it never prompts sign-in.
 - **One prompt.** `app.js`'s `sessionBanner` is the only place the app asks about sign-in. It is drawn from `authState`, which `auth.js` mirrors from the session, so there is never a second modal. Dismissing never logs out.
 - **The data layer reads the user from the session.** `api.js` records `AuthSession.state.email` in edit history. Only the UI reads `authState`.
-- **Pages stay up while the session needs the user.** `authState.isAuthenticated` means "someone is signed in" and doesn't flip on expiry. While the session needs the user:
+- **Pages stay up while the session needs the user.** `authState.isAuthenticated` means "someone is signed in" and doesn't flip on expiry: the page keeps what it loaded, and the banner says the data shown may be out of date. While the session needs the user:
   - Store loads fail with "Sign in again to load this data." and reload when the session is active again (`reloadErrorStores`).
   - Saves keep the edits.
   - Auto-save skips its turn.

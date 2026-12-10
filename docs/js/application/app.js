@@ -113,14 +113,21 @@ const App = {
             }
         },
         // The one place the app asks the user about their sign-in. The button's click is what
-        // may open Google's popup; nothing else does.
+        // may open Google's popup; nothing else does. Pages keep what they loaded while the
+        // session isn't active, and nothing refreshes it until it is: the banner says so.
         sessionBanner() {
             const banner = { key: 'session', severity: SEVERITY.warning, dismissible: false, visible: false };
-            if (!this.isAuthenticated || authState.status !== AUTH_STATUS.NEEDS_USER) return banner;
-            if (authState.reason === 'unavailable') {
-                return { ...banner, visible: true, message: 'The sign-in service is unreachable; retrying every minute. Your unsaved changes are kept.', action: { label: 'Try again', fn: () => Auth.renew() } };
+            if (!this.isAuthenticated) return banner;
+            if (authState.status === AUTH_STATUS.ACTIVE) {
+                return authState.renewing
+                    ? { ...banner, visible: true, severity: SEVERITY.info, message: 'Renewing your sign-in… The data shown may be out of date until it finishes.' }
+                    : banner;
             }
-            return { ...banner, visible: true, severity: SEVERITY.critical, message: 'Your sign-in has ended. Sign in again to keep working: your unsaved changes are kept.', action: { label: 'Sign in', fn: () => Auth.renew() } };
+            if (authState.status !== AUTH_STATUS.NEEDS_USER) return banner;
+            if (authState.reason === 'unavailable') {
+                return { ...banner, visible: true, message: 'The sign-in service is unreachable; retrying every minute. The data shown may be out of date; your unsaved changes are kept.', action: { label: 'Try again', fn: () => Auth.renew() } };
+            }
+            return { ...banner, visible: true, severity: SEVERITY.critical, message: 'Your sign-in has ended. Sign in again to keep working: the data shown may be out of date, and your unsaved changes are kept.', action: { label: 'Sign in', fn: () => Auth.renew() } };
         },
         // The app blocked a change to data it holds (reportIntegrityError): nothing was saved by it.
         // A refresh reloads everything and keeps unsaved table edits (backed up first); inside a

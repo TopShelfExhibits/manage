@@ -48,8 +48,12 @@ export class AuthSession {
         // Why the status is needs-user: 'ended' (the service ended the session, or another tab
         // signed out), 'unavailable' (the service can't be reached; renewing retries by itself)
         reason: null,
-        error: null      // the last sign-in failure, for the UI to show
+        error: null,     // the last sign-in failure, for the UI to show
+        // A renewal that requests wait on (no usable token meanwhile) has taken a moment: the UI
+        // says so, since nothing loads or refreshes until it ends (RENEW_NOTICE_MS)
+        renewing: false
     };
+    static RENEW_NOTICE_MS = 3000;
     static _service = SignInService;
     static _window = SignInWindow;
     static _store = browserStore;
@@ -249,13 +253,23 @@ export class AuthSession {
         }
     }
 
-    /** Renew through the service, one renewal at a time across this page and other tabs */
+    /**
+     * Renew through the service, one renewal at a time across this page and other tabs. One that
+     * requests wait on (the token has run out) and that takes a moment sets state.renewing.
+     */
     static _renew() {
         if (!this._store.get(SESSION_KEY)) return Promise.resolve(false);
         if (!this._renewPromise) {
             const run = () => this._renewOnce();
+            const notice = setTimeout(() => {
+                if (this._renewPromise && secondsLeft(this._token) <= MIN_TOKEN_S) this._set({ renewing: true });
+            }, this.RENEW_NOTICE_MS);
             this._renewPromise = (navigator.locks ? navigator.locks.request('tse-auth-renew', run) : run())
-                .finally(() => { this._renewPromise = null; });
+                .finally(() => {
+                    clearTimeout(notice);
+                    this._renewPromise = null;
+                    if (this.state.renewing) this._set({ renewing: false });
+                });
         }
         return this._renewPromise;
     }
