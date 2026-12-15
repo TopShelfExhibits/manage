@@ -1,6 +1,6 @@
-import { html, DataView, ButtonBar, readRowMetadata, Requests, getReactiveStore, InventoryCategoryFilter, invalidateCache, NavigationRegistry, ProposalUtils, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails } from '../../index.js';
+import { html, DataView, ButtonBar, readRowMetadata, Requests, getReactiveStore, InventoryCategoryFilter, invalidateCache, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails } from '../../index.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
-import { getProposalsStore } from '../../utils/inventoryProposals.js';
+import { ProposalSelect, selectedProposal } from '../interface/proposalSelect.js';
 
 // What each projection row key is (Requests.getInventoryProjection): one item that runs short.
 // monthLabel is derived on a computed copy; thumbnail is the item's, joined by item number. An item
@@ -174,7 +174,7 @@ const InventoryProjectionDetails = {
  * page menu (View Parameters).
  */
 export const InventoryProjectionReport = {
-    components: { DataView, ButtonBar, InventoryCategoryFilter },
+    components: { DataView, ButtonBar, InventoryCategoryFilter, ProposalSelect },
     inject: ['appContext', '$modal'],
     props: {
         containerPath: { type: String, default: 'reports/inventory-projection' },
@@ -184,7 +184,6 @@ export const InventoryProjectionReport = {
         return {
             category: null,
             projectionStore: null,
-            proposalsStore: getProposalsStore(),
             itemThumbnailsStore: getItemThumbnailsStore(),
             PROJECTION_FIELDS,
             PROJECTION_VIEWS
@@ -192,11 +191,7 @@ export const InventoryProjectionReport = {
     },
     computed: {
         proposal() {
-            return NavigationRegistry.getParametersForContainer(this.containerPath, this.appContext?.currentPath)?.proposal || '';
-        },
-        // Active proposals, most recently updated first (archived ones hidden)
-        proposalNames() {
-            return ProposalUtils.groupProposals(this.proposalsStore?.data || []).filter(p => !p.committed && !p.archived).map(p => p.name);
+            return selectedProposal(this.containerPath, this.appContext?.currentPath);
         },
         projectionKey() {
             return this.category ? JSON.stringify([this.category, this.proposal]) : '';
@@ -266,9 +261,6 @@ export const InventoryProjectionReport = {
         openDetails() {
             this.$modal.custom(InventoryProjectionDetails, { category: this.category, size: 'page' }, `${this.category}: projection details`);
         },
-        selectProposal(name) {
-            NavigationRegistry.updateContainerParams(this.containerPath, this.appContext?.currentPath, { proposal: name || undefined }, this.navigateToPath);
-        },
         handleRefresh() {
             // By prefix: every tab's read, and the tab lists (the projection looks items and shows up by tab)
             invalidateCache([
@@ -307,10 +299,7 @@ export const InventoryProjectionReport = {
                         :navigate-to-path="navigateToPath"
                         @category-selected="handleCategorySelected"
                     />
-                    <select :value="proposal" title="Apply a proposal's quantity changes" @change="selectProposal($event.target.value)">
-                        <option value="">Select Proposal</option>
-                        <option v-for="name in proposalNames" :key="name" :value="name">{{ name }}</option>
-                    </select>
+                    <ProposalSelect :container-path="containerPath" :navigate-to-path="navigateToPath" />
                     <button class="button-symbol" :disabled="!category" title="Projection details" @click="openDetails">☷</button>
                 </ButtonBar>
             </template>

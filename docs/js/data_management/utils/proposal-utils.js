@@ -198,11 +198,20 @@ export class ProposalUtils {
      * @returns {Object<string, number>}
      */
     static quantityDeltas(entries, name, category) {
+        return this.quantityDeltasByCategory(entries, name)[category] || {};
+    }
+
+    /**
+     * Quantity changes of a proposal's active entries, by inventory tab, then item number.
+     * @returns {Object<string, Object<string, number>>}
+     */
+    static quantityDeltasByCategory(entries, name) {
         const deltas = {};
         for (const entry of this.activeEntries(entries, name)) {
-            if (entry.category !== category) continue;
             const delta = toNumber(entry.changes.find(ch => ch.n === 'quantity')?.ne);
-            if (delta) deltas[entry.itemNumber] = (deltas[entry.itemNumber] || 0) + delta;
+            if (!delta) continue;
+            const tab = (deltas[entry.category] ||= {});
+            tab[entry.itemNumber] = (tab[entry.itemNumber] || 0) + delta;
         }
         return deltas;
     }

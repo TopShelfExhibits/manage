@@ -1,9 +1,12 @@
-import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, toISODateString, todayISOString, offsetToISO } from '../../index.js';
+import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, toISODateString, todayISOString, offsetToISO, ProposalUtils } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
+import { getProposalsStore } from '../../utils/inventoryProposals.js';
+import { ProposalSelect, selectedProposal } from '../interface/proposalSelect.js';
 
 // What each report key is (calendarStart/End are derived ranges on a computed copy of the rows).
-// thumbnail is the item's, joined by item number (itemThumbnails.js).
+// thumbnail is the item's, joined by item number (itemThumbnails.js). proposedQty is Min Qty with the
+// selected proposal's quantity change for the item (URL parameter `proposal`), on the computed copy.
 const ITEM_REPORT_FIELDS = [
     THUMBNAIL_FIELD,
     { key: 'itemId', label: 'Item#', type: 'item' },
@@ -12,6 +15,7 @@ const ITEM_REPORT_FIELDS = [
     { key: 'endDate', label: 'End', format: 'date', type: 'date' },
     { key: 'inventoryQty', label: 'Inv Qty', format: 'number', type: 'number' },
     { key: 'minQty', label: 'Min Qty', format: 'number', type: 'number' },
+    { key: 'proposedQty', label: 'Proposal', format: 'number', type: 'number' },
     { key: 'overlappingShows', label: 'Overlapping Shows' },
     { key: 'tabName', label: 'Category' },
     { key: 'calendarStart', label: 'Start', format: 'date', type: 'date' },
@@ -28,7 +32,7 @@ const ITEM_REPORT_VIEWS = {
     theme: 'blue',
     // Shared by both views: the thumbnail; Item# is the primary action's button (the item page,
     // purple); Overlapping Shows is a list of show buttons (two inline, more in a modal)
-    sortable: ['itemId', 'description', 'startDate', 'endDate', 'inventoryQty', 'minQty'],
+    sortable: ['itemId', 'description', 'startDate', 'endDate', 'inventoryQty', 'minQty', 'proposedQty'],
     style: {
         thumbnail: thumbnailStyle('itemId'),
         itemId: { cell: 'action', cellOptions: { class: 'purple' } },
@@ -40,10 +44,12 @@ const ITEM_REPORT_VIEWS = {
             name: 'Report',
             icon: 'table',
             layout: 'table',
-            columns: ['thumbnail', 'itemId', 'startDate', 'endDate', 'inventoryQty', 'minQty', 'overlappingShows'],
-            hidden: ['tabName', 'calendarStart', 'calendarEnd'],
+            // Proposal shows only with a proposal selected (viewPatches); otherwise it is hidden
+            columns: ['thumbnail', 'itemId', 'startDate', 'endDate', 'inventoryQty', 'minQty', 'proposedQty', 'overlappingShows'],
+            hidden: ['tabName', 'calendarStart', 'calendarEnd', 'proposedQty'],
             style: {
                 minQty: { color: 'auto' },
+                proposedQty: { color: 'auto' },
                 overlappingShows: { columnColor: 'gray' }
             },
             table: { sticky: { start: ['thumbnail'] }, hideRowsOnSearch: false },
@@ -57,7 +63,7 @@ const ITEM_REPORT_VIEWS = {
             layout: 'calendar',
             // Item# and the shows summary ("N shows", always the modal) in the chip's end button bar
             calendar: { start: 'calendarStart', end: 'calendarEnd', chip: [['minQty', 'description']], actions: ['itemId', 'overlappingShows'] },
-            hidden: ['tabName', 'calendarStart', 'calendarEnd', 'thumbnail'],
+            hidden: ['tabName', 'calendarStart', 'calendarEnd', 'thumbnail', 'proposedQty'],
             style: { overlappingShows: { cellOptions: { max: 0 } } },
             rowColor: { field: 'minQty', rule: 'auto', fallback: 'green' }
         }
@@ -68,9 +74,11 @@ const ITEM_REPORT_VIEWS = {
  * Item-centric inventory report.
  * For a filtered date range, shows each item once with:
  *   item# | description | startDate | endDate | Inv Qty | Min Qty | Overlapping Shows
+ * A proposal (URL parameter `proposal`, ProposalSelect) adds Proposal after Min Qty: the minimum
+ * with the proposal's quantity change for the item (ProposalUtils.quantityDeltasByCategory).
  */
 export const InventoryItemReport = {
-    components: { DataView, ScheduleFilterSelect, InventoryCategoryFilter },
+    components: { DataView, ButtonBar, ScheduleFilterSelect, InventoryCategoryFilter, ProposalSelect },
     inject: ['$modal', 'appContext'],
     props: {
         containerPath: { type: String, default: '' },
@@ -88,6 +96,7 @@ export const InventoryItemReport = {
             qtyFilter: DEFAULT_QTY_FILTER,
             hasPerformedInitialSync: false,
             itemThumbnailsStore: getItemThumbnailsStore(),
+            proposalsStore: getProposalsStore(),
             ITEM_REPORT_FIELDS,
             ITEM_REPORT_VIEWS,
             NavigationRegistry
@@ -104,6 +113,21 @@ export const InventoryItemReport = {
 
         itemThumbnails() {
             return itemThumbnailMap(this.itemThumbnailsStore?.data);
+        },
+
+        proposal() {
+            return selectedProposal(this.containerPath || 'reports/item-shortages', this.appContext?.currentPath);
+        },
+
+        // The selected proposal's quantity changes, by inventory tab and item number; null without one
+        proposalDeltas() {
+            return this.proposal ? ProposalUtils.quantityDeltasByCategory(this.proposalsStore?.data, this.proposal) : null;
+        },
+
+        // Proposal shows only with a proposal selected
+        viewPatches() {
+            if (this.proposal) return [];
+            return [{ patch: { columns: ITEM_REPORT_VIEWS.views[0].columns.filter(k => k !== 'proposedQty') } }];
         },
 
         tableData() {
@@ -205,8 +229,10 @@ export const InventoryItemReport = {
                 }
             }
             if (reportStart && !reportEnd) reportEnd = reportStart;
+            const deltas = this.proposalDeltas;
             return result.map(row => ({
                 ...row,
+                proposedQty: deltas && typeof row.minQty === 'number' ? row.minQty + (deltas[row.tabName]?.[row.itemId] || 0) : null,
                 calendarStart: row.startDate || reportStart,
                 calendarEnd: row.endDate || row.startDate || reportEnd
             }));
@@ -481,6 +507,7 @@ export const InventoryItemReport = {
                 :fields="ITEM_REPORT_FIELDS"
                 :rows="tableData"
                 :registry="ITEM_REPORT_VIEWS"
+                :patches="viewPatches"
                 :container-path="containerPath || 'reports/item-shortages'"
                 :navigate-to-path="navigateToPath"
                 :action="reportAction"
@@ -496,7 +523,7 @@ export const InventoryItemReport = {
                 @refresh="handleRefresh"
             >
                 <template #header-area>
-                    <div class="button-bar">
+                    <ButtonBar>
                         <ScheduleFilterSelect
                             :container-path="containerPath || 'reports/item-shortages'"
                             :navigate-to-path="navigateToPath"
@@ -510,7 +537,11 @@ export const InventoryItemReport = {
                             @category-selected="handleCategorySelected"
                         />
                         <input type="number" :title="'Show items with less than ' + qtyFilter + ' remaining'" :value="qtyFilter" @change="handleMinThresholdChange" style="width:60px" />
-                    </div>
+                        <ProposalSelect
+                            :container-path="containerPath || 'reports/item-shortages'"
+                            :navigate-to-path="navigateToPath"
+                        />
+                    </ButtonBar>
                 </template>
             </DataView>
         </div>

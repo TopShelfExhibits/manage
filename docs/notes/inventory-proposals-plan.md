@@ -23,7 +23,7 @@ Proposals let users collect proposed inventory changes ("buy 8 more chairs, rena
 
 ## Storage
 
-`CACHE` spreadsheet → `InventoryProposals` tab (created on first write). No other system reads CACHE tabs it does not know, and the tab has no `EditHistory` column, so proposals never reach edit history, pending changes, or quantity analysis. The one report that reads them does so on request: the inventory projection's proposal select (below).
+`CACHE` spreadsheet → `InventoryProposals` tab (created on first write). No other system reads CACHE tabs it does not know, and the tab has no `EditHistory` column, so proposals never reach edit history, pending changes, or quantity analysis. Reports read them only on request: the proposal select of the inventory projection and the item shortage report (below).
 
 One row per proposed item change:
 
@@ -69,9 +69,12 @@ The inventory overview table and the category cards show a **View Proposals** bu
 
 `InventoryContent` (which hosts both pages) registers the `proposals` route and one child route per proposal from the shared proposal list, so breadcrumbs and deep links work. A category tab named PROPOSALS would get no route of its own. The old `reports/inventory-proposals` path redirects here.
 
-### Inventory projection
+### Proposals in reports
 
-The inventory projection report (`reports/inventory-projection`) has a **Select Proposal** select beside its category filter, listing the active proposals; the choice is the page's `proposal` URL parameter. With one selected, a **Proposed** column shows each shortage after the proposal's quantity changes in that category (`ProposalUtils.quantityDeltas`, active entries only: a committed proposal is already in stock).
+A report applies a proposal through `ProposalSelect` (`components/interface/proposalSelect.js`): a **Select Proposal** select listing the active proposals (a selected one stays listed after it is committed or archived, and the empty choice then reads **No Proposal**). The choice is the page's `proposal` URL parameter, read with `selectedProposal(containerPath, currentPath)`, so links and dashboard cards keep it. Only active entries count: a committed proposal is already in stock.
+
+- **Inventory projection** (`reports/inventory-projection`): with a proposal selected, a **Proposed** column shows each shortage after the proposal's quantity changes in that category (`ProposalUtils.quantityDeltas`, applied in `Requests.getInventoryProjection`).
+- **Item shortages** (`reports/item-shortages`): with a proposal selected, a **Proposal** column after Min Qty shows the minimum with the proposal's quantity change for the item in its tab (`ProposalUtils.quantityDeltasByCategory`, added on the page's computed rows). The rows are still the current shortages: the Min Qty filter reads Min Qty, so an item a proposal would make short is not listed.
 
 ### Proposal page
 
@@ -95,7 +98,7 @@ The inventory menu shows four more items on a proposal page (`ProposalMenuCompon
   - Text edits: the edited value (additions) or the value it replaced (subtractions).
   - An item without an unsaved edit gets no change (0), so it isn't stored. The source keeps its edits unsaved, so saving it afterwards commits them; the dialog afterwards offers to open the new proposal.
 - **Merge With Another Proposal** (needs another active proposal) — this proposal's saved items are added to the chosen one as **unsaved** edits there (`mergeIntoProposal`): quantity changes add up, the source's text changes replace the target's, an item the target lacks is added, and an item marked for removal there is unmarked and takes the source's changes. The target's lock is taken first and kept (its page keeps it while it has edits); the target opens, and nothing is saved until the user saves or discards there. The source is unchanged.
-- **Archive Proposal** (not while the page has unsaved edits) — after a confirm, marks every row of the proposal archived (`setInventoryProposalArchived` → `ProposalUtils.setArchived`) and returns to the proposals page. For now archiving only hides: archived proposals are left out of the proposals page, the save dialog's proposal list, merge targets, the projection report's select and the proposal rows under category items. Nothing in the proposal changes, its name stays taken (`validateName` still sees it), and a save to it keeps its rows archived (`replaceActiveEntries` carries the mark to new rows). Its page still opens from a link, with an "Archived" banner, and there the item reads **Unarchive Proposal**, which clears the mark.
+- **Archive Proposal** (not while the page has unsaved edits) — after a confirm, marks every row of the proposal archived (`setInventoryProposalArchived` → `ProposalUtils.setArchived`) and returns to the proposals page. For now archiving only hides: archived proposals are left out of the proposals page, the save dialog's proposal list, merge targets, the reports' proposal select and the proposal rows under category items. Nothing in the proposal changes, its name stays taken (`validateName` still sees it), and a save to it keeps its rows archived (`replaceActiveEntries` carries the mark to new rows). Its page still opens from a link, with an "Archived" banner, and there the item reads **Unarchive Proposal**, which clears the mark.
 
 ---
 
@@ -108,6 +111,7 @@ The inventory menu shows four more items on a proposal page (`ProposalMenuCompon
 | Shared proposal store, routes, two-pass commit, create / split / merge, saving from the grid, unsaved checks | `docs/js/application/utils/inventoryProposals.js` |
 | Save dialog, proposal rows | `docs/js/application/components/content/InventoryTable.js` |
 | Menu item | `docs/js/application/components/content/InventoryContent.js` |
+| Reports' proposal select (`ProposalSelect`, `selectedProposal`) | `docs/js/application/components/interface/proposalSelect.js`, used by `InventoryProjectionReport.js` and `InventoryItemReport.js` |
 | Cards grid, proposal page and its menu items (with their name and merge modals) | `docs/js/application/components/content/InventoryProposals.js`, routed from `InventoryContent.js` |
 | Note length | `InventoryNoteMaxLength` preference (CACHE/Preferences, integer, default 25): `resolveInventoryNoteMaxLength` in `metadata-utils.js`, `Requests.getInventoryNoteMaxLength` for saves, `getInventoryNoteMaxLength()` (reactive) for the UI |
 

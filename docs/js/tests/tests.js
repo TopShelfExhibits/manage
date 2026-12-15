@@ -4981,6 +4981,16 @@ test('INVENTORY PROPOSALS', 'diffRow stores quantity as a delta and text fields 
     assertEqual(ProposalUtils.diffRow(saved, { ...saved }), [], 'no change');
 });
 
+// What the Proposal column of the item shortage report adds to Min Qty (ProposalSelect)
+test('INVENTORY PROPOSALS', 'quantityDeltasByCategory: a proposal\'s quantity changes by tab and item', async () => {
+    const entries = await Requests.getInventoryProposals();
+    assertEqual(ProposalUtils.quantityDeltasByCategory(entries, 'spring buy'),
+        { FURNITURE: { 'CHAIR-001': 8, 'CHAIR-003': 4 }, 'HANGING SIGNS': { 'HS-001': 2 } }, 'Spring buy, matched ignoring case; a notes change adds nothing');
+    assertEqual(ProposalUtils.quantityDeltasByCategory(entries, 'Cabinet fix'), { CABINETS: { 'CAB-004': -1 } }, 'a negative change');
+    assertEqual(ProposalUtils.quantityDeltasByCategory(entries, 'Fall buy'), {}, 'a committed proposal changes nothing');
+    assertEqual(ProposalUtils.quantityDeltas(entries, 'Spring buy', 'HANGING SIGNS'), { 'HS-001': 2 }, 'one tab (the projection\'s)');
+});
+
 test('INVENTORY PROPOSALS', 'applyChanges adds quantity deltas but sets text literally', async () => {
     const row = ProposalUtils.applyChanges({ quantity: '12', description: 'Pole' }, [
         { n: 'quantity', ne: '+8' }, { n: 'description', ne: '-5 ft pole' }
