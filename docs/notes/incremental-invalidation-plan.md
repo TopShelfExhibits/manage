@@ -44,7 +44,7 @@ Widen the first slice from listed methods to every key.
 2. **Verify bottom-up.** Recompute the direct dependents of what changed and compare; stop where a value comes out the same. A dependent with several dependencies recomputes once, after all are verified. Generations (`_changedSince`) guard every step.
 3. **Announce changes only.**
 4. **Dependencies are replaced, not cleared,** on every recompute.
-5. **Reverse index** (dependency → dependents), replacing the full scan in `invalidate` and `expire`.
+5. **Reverse index** (dependency → dependents), replacing the full scan in `invalidate`.
 6. **Who verifies:** keys with a live store subscriber right away; others on their next read (question 5).
 7. **Persisted results** compare like any other value.
 8. **Contracts to restate:** the ordering rules in `invalidate`'s comment block, the poller's use of `filled`/`filledAt` (it becomes "verified at"), the stamp ordering in `stampDataChange`, and `fillCache`'s "a read still in flight keeps its result" rule.
@@ -67,7 +67,7 @@ When a store's main data does change, match rows instead of replacing them, with
 ## Questions
 
 3. **Ship 3a first?** It handles the Production Schedule hand-edit case alone, at low risk.
-4. **Silent expiry:** unconfirmed reads expire silently, so stores keep showing their data until something else reloads them. With old values kept, a refill that comes back different could announce it. Should it?
+4. **Silent expiry:** answered: there is none. Unconfirmed reads, and reads behind a change no stamp accounts for, are invalidated, so the stores built on them reload or are evicted by use, as for any change.
 5. **Unwatched keys:** is it OK that keys no store watches stay stale until their next read?
 7. **Lock listener:** editLockMixin re-checks locks on `api:getSheetLock` events. Under 3b it would hear only real changes. Does anything rely on the event firing for an unchanged lock?
 8. **Server shape:** should change events for a future server carry only the key (the client asks again), or the new value too? The plan assumes key-only.

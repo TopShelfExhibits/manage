@@ -508,7 +508,8 @@ export const Database = wrapMethods(
 
 // Sheet data stays cached while its spreadsheet is unchanged (caching.js, Spreadsheet watch). Every
 // app write stamps the Caching tab with the tab it changed. The Production Schedule is also edited by
-// hand, without stamps. While Drive can't confirm a spreadsheet, its reads expire as they used to.
+// hand, without stamps. While Drive can't confirm a spreadsheet, its reads are invalidated after
+// unconfirmedMs, and the stores built on them reload.
 watchSpreadsheets({
     read: (tableIds) => GoogleSheetsService.getModifiedTimes(tableIds),
     stampsTable: 'CACHE',

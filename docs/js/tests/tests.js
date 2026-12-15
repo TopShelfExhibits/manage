@@ -3429,11 +3429,19 @@ test('SPREADSHEET WATCH', 'an unchanged schedule stays cached; a hand edit is re
     }));
 });
 
-test('SPREADSHEET WATCH', 'a pack list change with no stamp expires its cached reads after one more poll', async () => {
+// The change is invalidated, not expired silently: a store built on the tab shows the edit.
+// Regression: the reads were dropped without telling the stores, which kept the old rows.
+test('SPREADSHEET WATCH', 'a pack list change with no stamp is invalidated after one more poll, and its stores reload', async () => {
     const TAB = 'ATSC 2025 NAB';
+    const method = `noStampRig${++_rigCount}`;
+    const api = wrapMethods(class {
+        static async [method](deps) { return [{ first: (await deps.call(Database.getData, 'PACK_LISTS', TAB))[1][0] }]; }
+    }, 'api');
     await _withRestoredTabs([['PACK_LISTS', TAB]], () => _countSheetReads('PACK_LISTS', TAB, async (reads) => {
         await triggerCachePoll();
         await Database.getData('PACK_LISTS', TAB);
+        const store = getReactiveStore(api[method], null, [], null, false);
+        await store.load();
         const base = reads();
         const sheet = _rawTab('PACK_LISTS', TAB);
         sheet[1][0] = `${sheet[1][0]} EDITED`;
@@ -3446,7 +3454,8 @@ test('SPREADSHEET WATCH', 'a pack list change with no stamp expires its cached r
             await triggerCachePoll();
         });
         const rows = await Database.getData('PACK_LISTS', TAB);
-        assertEqual([rows[1][0], reads()], [sheet[1][0], base + 1], 'expired, then read once');
+        assertEqual([rows[1][0], reads()], [sheet[1][0], base + 1], 'invalidated, then read once');
+        await _waitFor(() => !store.isLoading && store.data[0]?.first === sheet[1][0], 'the store showing the edit');
         await triggerCachePoll(); // back to the real modifiedTime
     }));
 });

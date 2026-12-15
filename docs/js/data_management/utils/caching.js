@@ -142,7 +142,7 @@ class CacheManager {
     // filledAt persists so the poller can still detect remote changes after the cache
     // entry is gone. Cleared only on explicit invalidation (not on TTL expiry).
     static filledAt = new Map();
-    // When each key was last invalidated, expired or replaced, as a generation number (one counter
+    // When each key was last invalidated or replaced, as a generation number (one counter
     // for the whole cache, so the order is exact where milliseconds tie). A computation that
     // started before its key's latest change may hold older data: its result is not cached, and
     // later callers don't join it (wrapMethods).
@@ -166,7 +166,7 @@ class CacheManager {
     // Cutoff key → its recomputation (the wrapped call with the key's arguments)
     static _cutoffCalls = new Map();
     // Cutoff key → hash of its last value. Kept apart from the entry, so values set() doesn't keep
-    // (null, empty) compare too, and a hash survives expire()
+    // (null, empty) compare too, and a hash survives a TTL expiry
     static valueHashes = new Map();
     // Cutoff key → { oldHash, again } while its invalidation is being verified
     static _verifying = new Map();
@@ -567,23 +567,7 @@ class CacheManager {
         }
     }
     
-    /**
-     * Drop a cached value, and every cached result computed from it, without telling the reactive
-     * stores: the next read refills them, as after an expiry. Dependency records and fill times stay,
-     * so a later invalidation still reaches them.
-     * @param {string} key - Cache key
-     */
-    static expire(key, seen = new Set()) {
-        if (seen.has(key)) return;
-        seen.add(key);
-        CacheManager.cache.delete(key);
-        CacheManager.invalidatedAt.set(key, ++CacheManager._generation);
-        for (const [depKey, deps] of CacheManager.dependencies.entries()) {
-            if (deps.has(key)) CacheManager.expire(depKey, seen);
-        }
-    }
-
-    /** True when the key was invalidated, expired, replaced or cleared after generation `since`. */
+    /** True when the key was invalidated, replaced or cleared after generation `since`. */
     static _changedSince(key, since) {
         return Math.max(CacheManager.invalidatedAt.get(key) ?? 0, CacheManager._clearedAt) > since;
     }
@@ -618,34 +602,26 @@ class CacheManager {
                 keysToInvalidate.push(key);
             }
         }
-        //console.log('[cache] invalidateByPrefix:', prefix, '| matched:', keysToInvalidate);
-        
-        // For small sets, invalidate synchronously (must complete before listeners fire)
-        if (keysToInvalidate.length <= 20) {
-            for (const key of keysToInvalidate) {
-                CacheManager.invalidate(key);
-            }
+        CacheManager.invalidateKeys(keysToInvalidate);
+    }
+
+    /**
+     * Invalidate a set of keys, such as a table's reads: up to 20 synchronously (done before
+     * listeners fire), more in batches of 20 with a yield between, so the page doesn't freeze.
+     * @param {string[]} keys
+     */
+    static invalidateKeys(keys) {
+        if (keys.length <= 20) {
+            for (const key of keys) CacheManager.invalidate(key);
             return;
         }
-        
-        // For large sets, batch invalidations with yields to prevent UI freezing
-        // This is safe because all matched keys are independent (same prefix = parallel invalidation)
         const BATCH_SIZE = 20;
         let processed = 0;
-        
         const processBatch = () => {
-            const batch = keysToInvalidate.slice(processed, processed + BATCH_SIZE);
-            for (const key of batch) {
-                CacheManager.invalidate(key);
-            }
-            processed += batch.length;
-            
-            if (processed < keysToInvalidate.length) {
-                // Yield control and process next batch
-                setTimeout(processBatch, 0);
-            }
+            for (const key of keys.slice(processed, processed + BATCH_SIZE)) CacheManager.invalidate(key);
+            processed += BATCH_SIZE;
+            if (processed < keys.length) setTimeout(processBatch, 0);
         };
-        
         processBatch();
     }
     
@@ -1319,10 +1295,12 @@ export function startCacheTimestampPoller(readFn, intervalMs = 60 * 1000) {
 //     cached read of the table, so the reactive stores reload.
 //   - otherwise the Caching tab stamps name the changed tab. A change that no stamp of the table
 //     accounts for (a missed stamp) is checked again at the next poll, once stamps written with it
-//     have landed; if still unaccounted for, the table's older cached reads expire (refilled when next
-//     read, without reloading the stores).
+//     have landed; if still unaccounted for, the table's older cached reads are invalidated.
 //   - unconfirmedMs: while Drive can't be read, cached reads of the table that no poll has confirmed
-//     for this long expire, as they did before the watch.
+//     for this long are invalidated.
+// An invalidated read reaches the reactive stores built on it, as a stamp's does: each reloads, or is
+// evicted if it is little used (handleInvalidation). A store that shows data is never left on a
+// read that may be out of date.
 // The Caching tab itself is read only when the stamps' spreadsheet or a watched one changed, or the
 // last read is older than STAMP_READ_MAX_SKIP_MS (modifiedTime can lag behind an edit).
 // modifiedTime is compared with the value the last poll saw, never with this computer's clock; only
@@ -1416,11 +1394,10 @@ function _applyModifiedTimes(times) {
         state.confirmedAt = now;
         if (state.pending && _pollCount > state.pending.poll) {
             if (!_stampsAccountFor(tableId, state.pending.modifiedMs)) {
-                console.warn(`[CacheWatch] ${tableId} changed with no stamp: its cached reads expire`);
-                for (const [key, filled] of _tableKeys(tableId)) {
-                    // Filled no later than the poll that saw the change: it may predate it
-                    if (filled <= state.pending.seenAt) CacheManager.expire(key);
-                }
+                console.warn(`[CacheWatch] ${tableId} changed with no stamp: its cached reads are invalidated`);
+                // Filled no later than the poll that saw the change: it may predate it
+                CacheManager.invalidateKeys([..._tableKeys(tableId)]
+                    .filter(([, filled]) => filled <= state.pending.seenAt).map(([key]) => key));
             }
             state.pending = null;
         }
@@ -1434,15 +1411,14 @@ function _applyModifiedTimes(times) {
     }
 }
 
-function _expireUnconfirmed() {
+function _invalidateUnconfirmed() {
     if (!_watch) return;
     const now = Date.now();
     for (const [tableId, rule] of Object.entries(_watch.tables)) {
         if (!rule.unconfirmedMs) continue;
         const confirmedAt = _watchState[tableId]?.confirmedAt ?? 0;
-        for (const [key, filled] of _tableKeys(tableId)) {
-            if (now - Math.max(filled, confirmedAt) >= rule.unconfirmedMs) CacheManager.expire(key);
-        }
+        CacheManager.invalidateKeys([..._tableKeys(tableId)]
+            .filter(([, filled]) => now - Math.max(filled, confirmedAt) >= rule.unconfirmedMs).map(([key]) => key));
     }
 }
 
@@ -1501,8 +1477,8 @@ function _applyStamps(entries) {
 // reads stay cached until it says they changed, as sheet reads do. Its check gets the cached reads
 // under its prefix and names the ones that changed; they are invalidated, and the stores reload. It
 // runs only while some read is cached, and at most every minIntervalMs (a forced poll runs it). A
-// check that fails confirms nothing: reads unconfirmed for unconfirmedMs expire, as a spreadsheet's
-// do while Drive can't confirm it.
+// check that fails confirms nothing: reads unconfirmed for unconfirmedMs are invalidated, as a
+// spreadsheet's are while Drive can't confirm it.
 const _sources = [];
 
 /**
@@ -1530,9 +1506,8 @@ async function _checkSources(force) {
         } catch (err) {
             console.warn(`[CacheWatch] Could not check ${source.name} for changes:`, err);
             if (!source.unconfirmedMs) continue;
-            for (const [key, filled] of keys) {
-                if (startedAt - Math.max(filled, source.confirmedAt) >= source.unconfirmedMs) CacheManager.expire(key);
-            }
+            CacheManager.invalidateKeys([...keys]
+                .filter(([, filled]) => startedAt - Math.max(filled, source.confirmedAt) >= source.unconfirmedMs).map(([key]) => key));
         }
     }
 }
@@ -1580,7 +1555,7 @@ async function _pollOnce(force = false) {
             _applyStamps(_stamps);
         }
         if (times) _applyModifiedTimes(times);
-        else _expireUnconfirmed();
+        else _invalidateUnconfirmed();
         await _checkSources(force);
     } catch (err) {
         // Sign-in and access failures stop the poller; the app restarts it when the session is

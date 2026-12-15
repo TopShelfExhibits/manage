@@ -11,7 +11,7 @@ const OUTPUT_FOLDER = 'OUTPUT';
 // Listings stay cached until Dropbox says they changed (the watch at the bottom), as sheet data
 // does. The poller asks at most this often: each look is a request to the sign-in service.
 const WATCH_INTERVAL_MS = 60 * 1000;
-// While the watch can't look (no connection, the service failing), listings expire after this long
+// While the watch can't look (no connection, the service failing), listings are invalidated after this long
 const UNCONFIRMED_MS = 5 * 60 * 1000;
 
 const _subfolders = (listing) => (listing?.entries || []).filter(entry => entry.folder);

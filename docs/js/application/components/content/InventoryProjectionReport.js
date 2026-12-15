@@ -270,12 +270,14 @@ export const InventoryProjectionReport = {
             NavigationRegistry.updateContainerParams(this.containerPath, this.appContext?.currentPath, { proposal: name || undefined }, this.navigateToPath);
         },
         handleRefresh() {
+            // By prefix: every tab's read, and the tab lists (the projection looks items and shows up by tab)
             invalidateCache([
                 { namespace: 'database', methodName: 'getData', args: ['PROD_SCHED', 'Production Schedule'] },
                 { namespace: 'database', methodName: 'getData', args: ['INVENTORY'] },
                 { namespace: 'database', methodName: 'getData', args: ['PACK_LISTS'] },
+                { namespace: 'database', methodName: 'getTabs', args: ['INVENTORY'] },
                 { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
-            ]);
+            ], true);
         }
     },
     template: html`
