@@ -79,6 +79,7 @@ export const appSettings = Vue.reactive({
  *   2. Data is reloaded from server
  *   3. Analysis runs automatically after load completes
  *   4. Lock is released
+ *   5. An invalidation that arrived during the load loads again (invalidatedWhileLoading)
  * - When analysis data is invalidated (targeted re-analysis):
  *   1. Each analysis run records which rows produced which cache key (analysisKeyIndex)
  *   2. An invalidation event names one key (method + args); after a short debounce only
@@ -515,6 +516,7 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
         error: null,
         isAnalyzing: false,
         isReloadingMainData: false, // Lock to prevent analysis during main data reload
+        invalidatedWhileLoading: false, // An invalidation arrived during a load: load again when it ends
         isSaving: false, // True only during the save operation (used to suppress false conflict detection from the save cascade)
         externalConflict: false, // True when an external session mutated this data while we have unsaved changes
         lockConflictOwner: null, // Set when a save is blocked by a competing lock
@@ -726,6 +728,14 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
                 this.setLoading(false, '');
                 // Ensure lock is released even if analysis fails
                 this.isReloadingMainData = false;
+                // The data changed while this load ran: its result may predate the change (it is
+                // returned but not cached), and the change cut the store's key from its sources, so
+                // no later change would reach the store. Loading again reads the change and
+                // records the chain again; a load that already had it is served from the cache.
+                if (this.invalidatedWhileLoading) {
+                    this.invalidatedWhileLoading = false;
+                    await this.handleInvalidation();
+                }
             }
         },
         async save(message = 'Saving data...', options = {}) {
@@ -1309,10 +1319,15 @@ export function createReactiveStore(apiCall = null, saveCall = null, apiArgs = [
         async handleInvalidation() {
             // Block during save: the invalidation cascade fires synchronously inside the save's PriorityQueue
             // call (via stampDataChange/setData), so isSaving=true means this is our own write, not an
-            // external change. isReloadingMainData=true means a fresh data fetch is already in flight;
-            // starting another load would be redundant. Analysis (isAnalyzing=true) is explicitly allowed
-            // so external changes are detected even when a large packlist is still being analyzed.
-            if (this.isSaving || this.isReloadingMainData) return;
+            // external change. Analysis (isAnalyzing=true) is explicitly allowed so external changes
+            // are detected even when a large packlist is still being analyzed.
+            if (this.isSaving) return;
+            // A load in flight may already have read the data this change replaced: load again
+            // when it ends (load), rather than start a second load beside it
+            if (this.isReloadingMainData) {
+                this.invalidatedWhileLoading = true;
+                return;
+            }
             // needsReload=true means the store was evicted from memory. The store will be reloaded
             // when next accessed via getReactiveStore(). Attempting to reload here would create
             // a second parallel load operation.
@@ -2523,6 +2538,7 @@ export async function clearAllReactiveStores(options = {}) {
         store.error = null;
         store.isAnalyzing = false;
         store.isReloadingMainData = false;
+        store.invalidatedWhileLoading = false;
         store.isSaving = false;
         store.externalConflict = false;
         store.lockConflictOwner = null;

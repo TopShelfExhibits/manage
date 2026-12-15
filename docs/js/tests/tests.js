@@ -3451,6 +3451,10 @@ test('SPREADSHEET WATCH', 'a pack list change with no stamp expires its cached r
     }));
 });
 
+// The stamp is dated a second ahead, so a read made right after the first poll is older than it.
+// The second poll reads the same stamp again (the CACHE spreadsheet changed: here a touch; in the
+// app, a background write such as a persisted result): it was applied once, so the tab is not read
+// again. Regression: it was re-applied whenever the Caching tab was read within that second.
 test('SPREADSHEET WATCH', 'a stamped pack list change is re-read once', async () => {
     const TAB = 'ATSC 2025 NAB';
     await _withRestoredTabs([['PACK_LISTS', TAB]], () => _countSheetReads('PACK_LISTS', TAB, async (reads) => {
@@ -3463,6 +3467,7 @@ test('SPREADSHEET WATCH', 'a stamped pack list change is re-read once', async ()
         await ApplicationUtils.writeCacheTimestamp(`database:getData:"PACK_LISTS","${TAB}"`);
         await triggerCachePoll();
         const rows = await Database.getData('PACK_LISTS', TAB);
+        FakeGoogleSheetsService.touch('CACHE');
         await triggerCachePoll();
         await Database.getData('PACK_LISTS', TAB);
         assertEqual([rows[1][0], reads()], [sheet[1][0], base + 1], 'stamped value, one read');
@@ -6293,6 +6298,40 @@ test('REACTIVE STORES', 'an evicted store that is read loads again; an unread on
     } finally {
         app.unmount();
     }
+});
+
+// Regression: an invalidation that reached a store during its load was dropped. The load returned
+// what it had read before the change, and the change cut the store's key from its source, so no
+// later change reached the store either (the shortage alerts kept their numbers while the report
+// on the same data updated).
+test('REACTIVE STORES', 'a change during a load loads again, and later changes still reach the store', async () => {
+    const ns = `loadRaceRig${++_rigCount}`;
+    const method = `loadRace${_rigCount}`;
+    let qty = 1;
+    let gate = null; // while set, the computation waits for it after reading its source
+    const src = wrapMethods(class { static async read() { return { qty }; } }, `${ns}src`);
+    const api = wrapMethods(class {
+        static async [method](deps) {
+            const read = await deps.call(src.read);
+            if (gate) await gate;
+            return [{ qty: read.qty }];
+        }
+    }, 'api');
+    const change = (value) => { qty = value; invalidateCache([{ namespace: `${ns}src`, methodName: 'read', args: [] }]); };
+    const store = getReactiveStore(api[method], null, [], null, false);
+    await store.load();
+    assertEqual(store.data.map(r => r.qty), [1], 'loaded');
+    let release;
+    gate = new Promise(r => { release = r; });
+    change(2); // the store reloads, and its computation waits after reading 2
+    await _waitFor(() => store.isLoading, 'the reload');
+    await editWait(50);
+    change(3); // lands mid-load
+    gate = null;
+    release();
+    await _waitFor(() => !store.isLoading && store.data[0]?.qty === 3, 'the change made during the load');
+    change(4);
+    await _waitFor(() => !store.isLoading && store.data[0]?.qty === 4, 'the next change');
 });
 
 test('REACTIVE STORES', 'a keepWhileRefreshing analysis keeps its last result through reloads and re-runs', async () => {

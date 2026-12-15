@@ -784,6 +784,7 @@ class CacheManager {
                 // rejection warning — callers receive the error via the re-thrown exception.
                 pendingPromise.catch(() => {});
                 pendingPromise.startedGen = CacheManager._generation;
+                pendingPromise.startedAt = Date.now(); // compared with change stamps (_applyStamps)
                 CacheManager.pendingCalls.set(cacheKey, pendingPromise);
                 
                 // Now execute the actual async work
@@ -981,6 +982,8 @@ export function clearCache() {
     CacheManager._clearedAt = ++CacheManager._generation;
     // Saved results may be restored again; each is still checked against its sources
     CacheManager._restoreTried.clear();
+    // As a new session: the next Caching read applies every stamp again
+    _appliedStamps.clear();
 }
 export { CacheInvalidationBus };
 
@@ -1443,6 +1446,13 @@ function _expireUnconfirmed() {
     }
 }
 
+// The stamps this session has applied ("key\ntimestamp"; a key can have more than one row). A stamp
+// is written once its change has landed, so a read made after the stamp was applied already holds
+// the change. Read again (the Caching tab is read whenever the CACHE spreadsheet changes), the same
+// stamp invalidates nothing: dated a second ahead, it would otherwise invalidate every read made
+// within that second again, and the stores built on them would reload for nothing.
+const _appliedStamps = new Set();
+
 /** Invalidate the cached reads that a Caching tab stamp says changed since they were filled. */
 function _applyStamps(entries) {
     for (const { key, timestamp } of entries) {
@@ -1451,15 +1461,23 @@ function _applyStamps(entries) {
         if (isNaN(remoteTs)) continue;
         // This session's own data stamp: its write already replaced or invalidated its copy
         if (key.startsWith('database:') && _isOwnStamp(key, timestamp)) continue;
+        const stampId = `${key}\n${timestamp}`;
+        if (_appliedStamps.has(stampId)) continue;
+        _appliedStamps.add(stampId);
+        // A read still in flight that started before the stamp may return the old data: it is
+        // invalidated too (not cached when it lands), since this stamp won't be applied again
+        let shouldInvalidate = [...CacheManager.pendingCalls.entries()]
+            .some(([pendingKey, pending]) => pendingKey.startsWith(key) && pending.startedAt < remoteTs);
         // CRITICAL: Poller can only invalidate cache entries that exist in CacheManager.cache.
         // If data hasn't been loaded yet (user never navigated to that page), the cache entry
         // won't exist and invalidation is silently skipped. This is by design - no point
         // invalidating data that hasn't been loaded.
-        let shouldInvalidate = false;
-        for (const [cacheKey, entry] of CacheManager.cache.entries()) {
-            if (cacheKey.startsWith(key) && entry.filled && remoteTs > entry.filled) {
-                shouldInvalidate = true;
-                break;
+        if (!shouldInvalidate) {
+            for (const [cacheKey, entry] of CacheManager.cache.entries()) {
+                if (cacheKey.startsWith(key) && entry.filled && remoteTs > entry.filled) {
+                    shouldInvalidate = true;
+                    break;
+                }
             }
         }
         // Fallback: if no live cache entry exists (expired and silently removed), check filledAt,
