@@ -4,6 +4,7 @@ import { TransshipmentModal } from '../interface/ScheduleModals.js';
 import { ShowOutputFiles } from './ShowOutputFiles.js';
 import { buildScheduleFields } from '../../../data_management/abstraction/scheduleFields.js';
 import { shipReturnAnalysis, withShipDate, estimatedShipText, shipReturnCards } from '../../utils/scheduleShipping.js';
+import { viewPacklistCard } from '../../utils/packlistLinks.js';
 
 /**
  * Schedule page view registry (views-and-renderers-plan §4.3). Presentation only: which fields
@@ -79,19 +80,6 @@ const SCHEDULE_VIEWS = {
 
 // Keys the Schedule page decorates (packlist actions, index issues, transship badges)
 const SCHEDULE_DECORATION_KEYS = ['packlist', 'Client', 'Show', 'Ship', 'Recieved'];
-
-const PacklistSelectModal = {
-    props: ['tabs', 'onNavigate'],
-    template: html`
-        <div style="display:flex;flex-direction:column;gap:8px;padding:8px 0">
-            <button v-for="tab in tabs" :key="tab"
-                class="card-button white"
-                @click="() => { onNavigate(tab); $emit('close-modal') }">
-                {{ tab }}
-            </button>
-        </div>
-    `
-};
 
 export const ScheduleTableComponent = {
     components: {
@@ -348,22 +336,6 @@ recreateStore() {
                 { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
             ], true);
         },
-        async handlePacklistClick(packlistInfo) {
-            if (!packlistInfo.exists || !packlistInfo.identifiers?.length) {
-                this.$modal.alert('No packlist available for this show', 'Info');
-                return;
-            }
-            
-            if (packlistInfo.identifiers.length === 1) {
-                this.$emit('navigate-to-path', `packlist/${packlistInfo.identifiers[0]}`);
-                return;
-            }
-
-            this.$modal.custom(PacklistSelectModal, {
-                tabs: packlistInfo.identifiers,
-                onNavigate: (tab) => this.$emit('navigate-to-path', `packlist/${tab}`)
-            }, 'Select Packlist');
-        },
         async handleCreatePacklist(identifier, scheduleRow) {
             try {
                 // Validate identifier exists
@@ -427,14 +399,10 @@ recreateStore() {
             }
             
             if (packlistInfo.exists) {
-                return [{
-                    message: packlistInfo.identifiers.length > 1
-                        ? `View Packlist (${packlistInfo.identifiers.length})`
-                        : 'View Packlist',
-                    disabled: false,
-                    class: 'white',
-                    action: () => this.handlePacklistClick(packlistInfo)
-                }];
+                return [viewPacklistCard(packlistInfo.identifiers, {
+                    modal: this.$modal,
+                    navigate: (path) => this.$emit('navigate-to-path', path)
+                })];
             } else if (canEdit('packlists')) {
                 return [{
                     message: 'Create Packlist',

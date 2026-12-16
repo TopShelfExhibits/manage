@@ -1,6 +1,10 @@
 import { html, Requests, NavigationRegistry, DataView, ScheduleFilterSelect, searchDateRange, getReactiveStore, toISODateString, todayISOString, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap } from '../../index.js';
 import { CellRenderer } from '../interface/cells.js';
 import { valueMatchesAny, searchWords } from '../../utils/views/searchMatch.js';
+import { viewPacklistCard } from '../../utils/packlistLinks.js';
+
+// A show event's note names the show: its View Packlist card goes there
+const TIMELINE_DECORATION_KEYS = ['note'];
 
 // What each timeline key is (calendarStart/End are derived on a computed copy of the rows)
 const TIMELINE_FIELDS = [
@@ -98,7 +102,8 @@ export const InventoryItemTimeline = {
             // The item's thumbnail, read only here (it is edited on its category page)
             thumbnailField: { ...THUMBNAIL_FIELD, cell: 'thumbnail', cellOptions: { itemKey: 'itemNumber', size: 96 } },
             TIMELINE_FIELDS,
-            TIMELINE_VIEWS
+            TIMELINE_VIEWS,
+            TIMELINE_DECORATION_KEYS
         };
     },
     computed: {
@@ -159,6 +164,16 @@ export const InventoryItemTimeline = {
                 }
                 return { ...row, calendarStart: row.date, calendarEnd };
             });
+        },
+        // Decorations (§4.14): a show event (Ships, Returns, Transship) opens the show's packlist
+        decorations() {
+            const context = { modal: this.$modal, navigate: (path) => this.navigateToPath?.(path) };
+            return (row, key) => {
+                if (key !== 'note') return [];
+                // Beside the show's name, at the end of the cell
+                const card = viewPacklistCard(row.packlists, context);
+                return card ? [{ ...card, end: true }] : [];
+            };
         }
     },
     watch: {
@@ -248,6 +263,8 @@ export const InventoryItemTimeline = {
                 :registry="TIMELINE_VIEWS"
                 :container-path="containerPath"
                 :navigate-to-path="navigateToPath"
+                :decorations="decorations"
+                :decoration-keys="TIMELINE_DECORATION_KEYS"
                 :details-title="row => [row.event, row.note].filter(Boolean).join(' — ') || 'Event Details'"
                 :show-search="true"
                 :sync-search-with-url="true"

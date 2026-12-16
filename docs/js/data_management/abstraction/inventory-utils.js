@@ -515,6 +515,8 @@ class inventoryUtils_uncached {
      *   - Scheduled pending changes (from edithistory.p) with event "Scheduled"
      *   - Show ship events (event "Ships", note = project identifier)
      *   - Show return events (event "Returns", note = project identifier)
+     *   - Transship handoffs (event "Transship", note = the next show's identifier)
+     * A show event's `packlists` are the packlist tab titles of the show in its note (empty when none).
      *
      * Quantity column reflects the inventory state after each event.
      *
@@ -522,7 +524,7 @@ class inventoryUtils_uncached {
      * @param {string} itemId - Item identifier (e.g. "F-101")
      * @param {string} startDate - ISO date string for window start (inclusive)
      * @param {string} endDate - ISO date string for window end (inclusive)
-     * @returns {Promise<Array<{date: string, event: string, note: string, change: string, quantity: number|null}>>}
+     * @returns {Promise<Array<{date: string, event: string, note: string, change: string, quantity: number|null, packlists?: string[]}>>}
      */
     static async getItemTimeline(deps, itemId, startDate, endDate) {
         if (!itemId) return [];
@@ -638,6 +640,14 @@ class inventoryUtils_uncached {
                 const showIds = await deps.call(ProductionUtils.getOverlappingShowIds, {
                     dateFilters: overlapFilters
                 });
+                // The packlist tabs of the show an event names (as the schedule's View Packlist finds them)
+                const packlistTabs = await deps.call(Database.getTabs, 'PACK_LISTS');
+                const packlistsOf = async (id) => {
+                    const showRow = await deps.call(ProductionUtils.getShowDates, id);
+                    if (!showRow) return [];
+                    const tabs = await deps.call(ProductionUtils.findPacklistTabsForScheduleRow, showRow, packlistTabs);
+                    return tabs.map(t => t.title);
+                };
 
                 for (const scheduleId of showIds) {
                     // Transship destinations are skipped — validated direction ensures only later shows are destinations
@@ -674,7 +684,7 @@ class inventoryUtils_uncached {
                         const shipDs = Math.floor(parseDate(shipDate).getTime() / 100);
                         const shipInWindow = (!startDs || shipDs >= startDs) && (!endDs || shipDs <= endDs);
                         if (shipInWindow) {
-                            events.push({ date: shipDate, event: 'Ships', note: scheduleId, change: `quantity: -${packedQty}`, quantity: null, _delta: -packedQty });
+                            events.push({ date: shipDate, event: 'Ships', note: scheduleId, packlists: await packlistsOf(scheduleId), change: `quantity: -${packedQty}`, quantity: null, _delta: -packedQty });
                         } else if (startDs && shipDs < startDs) {
                             startQty -= packedQty;
                         }
@@ -687,7 +697,7 @@ class inventoryUtils_uncached {
                         if (nodeRawReturn) {
                             const nodeRetDs = Math.floor(parseDate(nodeRawReturn).getTime() / 100);
                             if ((!startDs || nodeRetDs >= startDs) && (!endDs || nodeRetDs <= endDs)) {
-                                events.push({ date: nodeRawReturn, event: 'Transship', note: chainIds[i + 1], change: '', quantity: null, _delta: 0 });
+                                events.push({ date: nodeRawReturn, event: 'Transship', note: chainIds[i + 1], packlists: await packlistsOf(chainIds[i + 1]), change: '', quantity: null, _delta: 0 });
                             }
                         }
                     }
@@ -696,7 +706,7 @@ class inventoryUtils_uncached {
                         const retDs = Math.floor(parseDate(returnDate).getTime() / 100);
                         const retInWindow = (!startDs || retDs >= startDs) && (!endDs || retDs <= endDs);
                         if (retInWindow) {
-                            events.push({ date: returnDate, event: 'Returns', note: lastId, change: `quantity: +${packedQty}`, quantity: null, _delta: packedQty });
+                            events.push({ date: returnDate, event: 'Returns', note: lastId, packlists: await packlistsOf(lastId), change: `quantity: +${packedQty}`, quantity: null, _delta: packedQty });
                         }
                     }
                 }

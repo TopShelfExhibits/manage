@@ -1069,6 +1069,22 @@ test('TIMELINE STRUCTURE', 'Transship event date precedes Returns date', async (
     if (transship.date >= ret.date) throw new Error(`Transship date (${transship.date}) must be before Returns date (${ret.date})`);
 });
 
+// Each show event names the packlist tabs of the show in its note (the item timeline's View Packlist card)
+test('TIMELINE STRUCTURE', 'TABLE-001 show events carry the packlists of the show they name', async () => {
+    const events = await Requests.getItemTimeline('TABLE-001', '2026-02-15', '2026-06-30');
+    const packlistsOf = (event, note) => events.find(e => e.event === event && e.note === note)?.packlists;
+    assertEqual(
+        [
+            packlistsOf('Ships', 'CHAINCO 2026 SPRING EXPO'),
+            packlistsOf('Transship', 'CHAINCO 2026 SUMMER SHOW'),
+            packlistsOf('Returns', 'CHAINCO 2026 SUMMER SHOW'),
+            events.filter(e => !['Ships', 'Transship', 'Returns'].includes(e.event)).some(e => 'packlists' in e)
+        ],
+        [['CHAINCO 2026 SPRING EXPO'], ['CHAINCO 2026 SUMMER SHOW'], ['CHAINCO 2026 SUMMER SHOW'], false],
+        'Ships names the root\'s tab; Transship and Returns the destination\'s; other events have none'
+    );
+});
+
 test('TIMELINE STRUCTURE', 'three-show chain: STOOL-001 Ships delta equals chain max (4)', async () => {
     const events = await Requests.getItemTimeline('STOOL-001', '2026-03-15', '2026-07-01');
     const ship = events.find(e => e.event === 'Ships' && e.note === 'TRICHAIN 2026 STAGE A');
@@ -1197,6 +1213,13 @@ test('MULTI BOOTH', 'item from override-only tab appears in the timeline', async
     const ship = events.find(e => e.event === 'Ships' && e.note === 'MULTIBOOTHCO 2026 MULTI BOOTH');
     if (!ship) throw new Error('Ships event for MULTIBOOTHCO not found for STOOL-002 — secondary tab was not included');
     assertEqual(ship.change, 'quantity: -4', 'Ships change should be -4 (from secondary tab only)');
+});
+
+test('MULTI BOOTH', 'the timeline Ships event lists both packlists (override-linked first)', async () => {
+    const events = await Requests.getItemTimeline('CHAIR-001', '2026-10-01', '2026-11-01');
+    const ship = events.find(e => e.event === 'Ships' && e.note === 'MULTIBOOTHCO 2026 MULTI BOOTH');
+    if (!ship) throw new Error('Ships event for MULTIBOOTHCO not found');
+    assertEqual(ship.packlists, ['MULTI BOOTH SECONDARY PACKLIST', 'MULTIBOOTHCO 2026 MULTI BOOTH'], 'the View Packlist (2) card opens a picker of these');
 });
 
 test('MULTI BOOTH', 'override-linked tab does not displace the natural-match tab', async () => {
