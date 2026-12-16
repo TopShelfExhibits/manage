@@ -67,7 +67,7 @@ import { networkState, CONNECTION, trackRequest, checkConnection, onConnectionCh
 import { SEVERITY, remainingSeverity } from '../data_management/utils/severity.js';
 import { severityColor, statusColor } from '../application/utils/severity.js';
 import { getAutoColorClass } from '../application/utils/autoColor.js';
-import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry } from '../application/index.js';
+import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, categoryUntrackedCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry } from '../application/index.js';
 import { calculateStoreDiff, applyDiffToData, saveDirtyStoresToUserData, createReactiveStore } from '../application/utils/reactiveStores.js';
 import { editLockMixin } from '../application/utils/editLock.js';
 import { resolveEditAccess, editAreaOfPage, editAreaOfTable, editAreasOfRowChanges } from '../data_management/utils/helpers.js';
@@ -5890,12 +5890,12 @@ test('VIEWS CARDS', 'rowsToCards: title, escaped content lines, footer, rowColor
     const view = { id: 'cards', layout: 'cards', cards: { card: [['title'], ['ship'], ['desc']], footer: [['_status']] }, hidden: ['_color'], rowColor: { field: '_color', rule: 'value' } };
     const r = withViewWarnings(() => resolveView(fields, view)).result;
     const rows = [{ title: 'ACME 2026 <EXPO>', ship: 'Ship: 1/2', desc: '2 crates<br>5 items', _status: 'Unsaved changes', _color: 'red', sheetId: 7 }];
-    const decorations = (row, key) => key === null ? [{ message: 'Save', class: 'green', action: () => {} }, { status: true, message: 'Locked' }] : [];
+    const decorations = (row, key) => key === null ? [{ message: 'Save', class: 'green', action: () => {} }, { message: 'Low', severity: SEVERITY.warning }, { status: true, message: 'Locked' }] : [];
     const [card] = rowsToCards(rows, r, { decorations, idKey: 'sheetId' });
     assertEqual(card.title, 'ACME 2026 <EXPO>', 'title is plain text');
     assertEqual(card.content, 'Ship: 1/2<br>2 crates<br>5 items', 'content lines, multiline breaks');
     assertEqual(card.contentFooter, 'Unsaved changes<br>Locked', 'footer line + status decoration');
-    assertEqual(card.footerActions.map(a => a.label), ['Save'], 'footer actions');
+    assertEqual(card.footerActions.map(a => [a.label, a.class]), [['Save', 'green'], ['Low', 'orange']], 'footer actions: class, or the severity colour');
     assertEqual([card.cardClass, card.id], ['red', 7], 'rowColor and id');
     const [escaped] = rowsToCards([{ title: 'x', ship: '<b>bold</b>', desc: '' }], r);
     assertEqual(escaped.content, '&lt;b&gt;bold&lt;/b&gt;', 'values escaped');
@@ -6945,6 +6945,22 @@ test('SHORTAGE ALERTS', 'a Short card opens the item timeline over its shortage'
         dateFilters: [{ column: 'Date', value: '2025-01-10', type: 'after' }, { column: 'Date', value: '2025-01-31', type: 'before' }]
     }]], 'timeline over the shortage');
     assertEqual(itemShortageCards([CAB_004_ALERT], 120)[0].action, null, 'no navigator, no action');
+});
+
+// Untracked categories (inventory parameters): the fixture's Skip Quantity Analysis lists FURNITURE
+// and ADDITIONS, and Omit Quantity Column lists ADDITIONS. CABINETS is tracked (CAB-004 above).
+test('SHORTAGE ALERTS', 'an Untracked card marks the categories quantity analysis skips, with the reasons', async () => {
+    await getPreferencesStore().load('Loading...');
+    const opened = [];
+    const cards = (tab) => categoryUntrackedCards(tab, (message, title) => opened.push([title, message]));
+    assertEqual(cards('CABINETS'), [], 'tracked: no card');
+    const [furniture] = cards('FURNITURE');
+    assertEqual([furniture.message, furniture.class, furniture.title.split('\n\n').length], ['Untracked', 'red', 2], 'red Untracked card, one reason');
+    assertEqual(furniture.title.includes('"Skip Quantity Analysis"'), true, 'names the parameter as the menu shows it');
+    const [additions] = cards('ADDITIONS');
+    assertEqual([additions.title.split('\n\n').length, additions.title.includes('"Omit Quantity Column"')], [3, true], 'both reasons');
+    furniture.action();
+    assertEqual([opened[0][0], opened[0][1].includes('&quot;Skip Quantity Analysis&quot;')], ['Untracked inventory', true], 'opens the explanation, escaped');
 });
 
 test('SHORTAGE ALERTS', 'a preference of 0 turns the alerts off, and saving it refreshes them', async () => {

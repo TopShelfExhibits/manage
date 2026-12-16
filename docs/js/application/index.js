@@ -13,7 +13,7 @@ export { Auth, authState, editAccess, canEdit, isAdmin, isAuthError, isNetworkEr
 export { ParamToggles, paramToggleValue } from './components/interface/paramToggles.js';
 export { getReactiveStore, createAnalysisConfig, findMatchingStores, clearAllReactiveStores, generateStoreKey, appSettings, essentialAnalysisOnly, runNonessentialAnalysisOnAllStores, getPreferencesStore, saveDirtyStoresToUserData, getInventoryNoteMaxLength, getInventoryTabList, isMarkedForDeletion } from './utils/reactiveStores.js';
 export { Priority } from './utils/priorityQueue.js';
-export { getShortageAlertsStore, getShortageAlertDays, shortageBanner, shortagesByItem, itemShortageCards, categoryShortageCards, shortageTimelinePath } from './utils/shortageAlerts.js';
+export { getShortageAlertsStore, getShortageAlertDays, shortageBanner, shortagesByItem, itemShortageCards, categoryShortageCards, categoryUntrackedCards, shortageTimelinePath } from './utils/shortageAlerts.js';
 export { itemVariantCards } from './utils/itemVariants.js';
 export { getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails } from './utils/itemThumbnails.js';
 export { undoRegistry, setTableRowSelectionState } from './utils/undoRegistry.js';

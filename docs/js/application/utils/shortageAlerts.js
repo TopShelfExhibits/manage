@@ -1,8 +1,10 @@
-import { Requests, getReactiveStore, getPreferencesStore, resolveShortageAlertDays, shortageAlertDateFilters, NavigationRegistry, Priority, SEVERITY } from '../index.js';
+import { Requests, getReactiveStore, getPreferencesStore, getInventoryTabList, INVENTORY_TAB_PREFERENCES, resolveShortageAlertDays, shortageAlertDateFilters, NavigationRegistry, Priority, SEVERITY } from '../index.js';
+import { escapeHtml } from './views/fieldFormat.js';
 
 /**
  * Inventory shortage alerts (Requests.getInventoryShortageAlerts): the app-wide store, the app
- * banner, and the warning cards on inventory items and categories.
+ * banner, and the warning cards on inventory items and categories, and the Untracked card on
+ * categories they never cover.
  */
 
 /**
@@ -130,5 +132,34 @@ export function categoryShortageCards(alerts, tabName, days, navigateToPath) {
         severity: SEVERITY.critical,
         title: `${itemsRunShort(count)} in the next ${days} days`,
         action: () => navigateToPath(shortageReportPath(days, tabName))
+    }];
+}
+
+/**
+ * Decoration card for a category that quantity analysis skips: one the InventorySuppressCategoryAnalysis
+ * preference lists (left out of the shortage alerts, the pack list quantity alerts and the item
+ * reports), or one the InventoryDescriptionOnly preference lists (no quantities to check). The card
+ * opens an explanation that names the parameters as the page menu shows them.
+ * Reactive: reads the preferences store.
+ * @param {string} tabName - Inventory tab title
+ * @param {Function} openModal - (message, title) → shows the explanation
+ * @returns {Object[]}
+ */
+export function categoryUntrackedCards(tabName, openModal) {
+    const reasons = [];
+    const nameOf = (id) => (getPreferencesStore().data || []).find(p => p?.id === id)?.name || id;
+    if (getInventoryTabList(INVENTORY_TAB_PREFERENCES.skipAnalysis).includes(tabName)) {
+        reasons.push(`It is listed in the "${nameOf(INVENTORY_TAB_PREFERENCES.skipAnalysis)}" inventory parameter, so its items are left out of the shortage alerts, the pack list quantity alerts and the Item Shortages and Show Usage reports.`);
+    }
+    if (getInventoryTabList(INVENTORY_TAB_PREFERENCES.descriptionOnly).includes(tabName)) {
+        reasons.push(`It is listed in the "${nameOf(INVENTORY_TAB_PREFERENCES.descriptionOnly)}" inventory parameter: it has no quantities, and pack lists take its items as descriptions only.`);
+    }
+    if (!reasons.length) return [];
+    const message = `Quantities in this inventory aren't checked for shortages.\n\n${reasons.join('\n\n')}`;
+    return [{
+        message: 'Untracked',
+        class: 'red',
+        title: message,
+        action: () => openModal(escapeHtml(message), 'Untracked inventory')
     }];
 }

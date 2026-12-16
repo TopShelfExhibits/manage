@@ -10,6 +10,7 @@
  * cards.footer → contentFooter. Field colour renders as a badge on the value; rowColor → cardClass.
  * Decorations are placed as in every renderer (placeDecorations): a decorated key shown on the card
  * gets its cards inline; the rest become footer actions, or footer text when marked `status: true`.
+ * A card's colour is its class, or its severity's colour (statusColor), as in every renderer.
  *
  * NOTE: `bucketBy` is unrelated to packlist row groups (hideGroupMembers / MetaData grouping):
  * buckets are cards that summarize many rows; row groups are table rows nested under a master row.
@@ -18,6 +19,7 @@ import { formatText, escapeHtml } from './fieldFormat.js';
 import { colorFor, rowColorFor } from './viewColor.js';
 import { placeDecorations, cardsReplaceValue } from './decorations.js';
 import { bucketRows } from './buckets.js';
+import { statusColor } from '../severity.js';
 
 function lineText(row, keys, resolved) {
     return keys
@@ -39,7 +41,7 @@ function lineHtml(row, keys, resolved, inlineCards) {
         }
         for (const c of inlineCards.get(k) || []) {
             if (c.status || c.action) continue; // actionable cards can't live inside v-html content
-            html += ` <span class="card ${escapeHtml(c.class || c.color || '')}">${c.message}</span>`;
+            html += ` <span class="card ${escapeHtml(statusColor(c))}">${c.message}</span>`;
         }
         if (html !== '') parts.push(html);
     }
@@ -52,7 +54,7 @@ function decorationsToFooter(cards) {
     const actions = [];
     for (const c of cards || []) {
         if (c.status) status.push(c.message);
-        else actions.push({ label: c.message, class: c.class || c.color || 'red', onClick: c.action && !c.disabled ? c.action : null, title: c.title || c.hoverMessage || '' });
+        else actions.push({ label: c.message, class: statusColor(c) || 'red', onClick: c.action && !c.disabled ? c.action : null, title: c.title || c.hoverMessage || '' });
     }
     return { status, actions };
 }

@@ -1,4 +1,4 @@
-import { html, InventoryTableComponent, hamburgerMenuRegistry, NavigationRegistry, Requests, DataView, DashboardToggleComponent, ProposalUtils, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, invalidateCache, todayISOString, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, categoryShortageCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, ParamToggles } from '../../index.js';
+import { html, InventoryTableComponent, hamburgerMenuRegistry, NavigationRegistry, Requests, DataView, DashboardToggleComponent, ProposalUtils, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, invalidateCache, todayISOString, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, categoryShortageCards, categoryUntrackedCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, ParamToggles } from '../../index.js';
 import { ShowInventoryReport } from './ShowInventoryReport.js';
 import { InventoryItemReport } from './InventoryItemReport.js';
 import { InventoryItemTimeline } from './InventoryItemTimeline.js';
@@ -432,7 +432,8 @@ export const InventoryContent = {
                 ? matchingStores.some(match => match.isModified)
                 : this.autoSavedCategories.has(title);
         },
-        // Bucket decorations (§4.6): lock / unsaved status text and the Save action per category
+        // Bucket decorations (§4.6): lock / unsaved status text, the Save action, the shortage card,
+        // and Untracked on categories quantity analysis skips (inventory parameters)
         categoryDecorations(key) {
             const cat = this.categoryList.find(c => c.originalTitle === key);
             const cards = [];
@@ -445,6 +446,7 @@ export const InventoryContent = {
             }
             if (unsaved) cards.push({ message: 'Save', class: 'green', action: () => this.saveCategory(key) });
             cards.push(...categoryShortageCards(this.shortageAlertsStore?.data, key, getShortageAlertDays(), this.navigateToPath));
+            cards.push(...categoryUntrackedCards(key, (message, title) => this.$modal.alert(message, title)));
             return cards;
         },
         // Decorations (§4.14): a shortage warning on the item number of overview items that run
