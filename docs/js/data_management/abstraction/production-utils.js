@@ -297,7 +297,7 @@ class productionUtils_uncached {
 
     /**
      * The parts of a schedule row's identifier: client and show resolved through the index (name or
-     * abbreviation; a fuzzy match only when neither matches and the name is 6+ characters), the year
+     * abbreviation; else the closest name, a look-alike character only under 6 characters), the year
      * as a number. computeIdentifier joins them. null when the show is blank.
      * @returns {Promise<{ client: string, year: string, show: string }|null>}
      */
@@ -310,7 +310,8 @@ class productionUtils_uncached {
     /**
      * One client or show name resolved through the index: its canonical name when the name or one
      * of its abbreviations matches, else the name itself. fuzzy: when neither matches, the closest
-     * index entry (names of 6+ characters), as schedule rows are resolved. Names that aren't schedule
+     * index entry (for names under 6 characters, one look-alike character such as O/0), as schedule
+     * rows are resolved. Names that aren't schedule
      * values (Dropbox folders, pack list tab parts) resolve strictly.
      * @param {'client'|'show'} kind
      * @param {string} name
@@ -323,36 +324,36 @@ class productionUtils_uncached {
     }
 
     /**
-     * Helper method to get fuzzy matching reference data
+     * The client and show indexes (CACHE/Clients, CACHE/Shows), each name (trimmed; rows without
+     * one skipped) with its abbreviations, in sheet order: what every index match reads.
      * @param {Object} deps - Dependency decorator for tracking calls
-     * @returns {Promise<Object>} Reference data for fuzzy matching
+     * @returns {Promise<{clients:{indexData:Array<{name:string, abbreviations:string[]}>}, shows:{indexData:Array}}>}
      * @private
      */
     static async computeIdentifierReferenceData(deps) {
         const clientsData = await deps.call(Database.getData, 'CACHE', 'Clients', { name: 'Clients', abbr: 'Abbreviations' });
         const showsData = await deps.call(Database.getData, 'CACHE', 'Shows', { name: 'Shows', abbr: 'Abbreviations' });
-        const buildRef = (data) => {
-            const names = data.map(row => row.name || '');
-            const abbrs = data.map(row => row.abbr || '');
-            const indexData = names
-                .map((name, i) => ({ name: normalizeText(name), abbreviations: _splitAbbreviations(abbrs[i] || '') }))
-                .filter(entry => entry.name);
-            return { names, abbrs, indexData };
-        };
+        const buildRef = (data) => ({
+            indexData: data
+                .map(row => ({ name: normalizeText(row.name), abbreviations: _splitAbbreviations(row.abbr) }))
+                .filter(entry => entry.name)
+        });
         return { clients: buildRef(clientsData), shows: buildRef(showsData) };
     }
 
     /**
-     * Analyze whether a schedule row value is healthy against the index.
-     * Returns a clickable alert payload for unresolved entries; returns null when healthy.
-     * If scheduleRow is provided, checks NameOverrides first to suppress alerts for overridden entries.
+     * A client/show value the index doesn't name: a clickable alert, else null. The value is named
+     * when it resolves as identifiers resolve it (resolveIndexName): by its name or an abbreviation,
+     * and, for a schedule value (fuzzy), by the closest name; a pack list title part resolves strictly,
+     * as titles match. If scheduleRow is provided, a NameOverride for the row suppresses the alert.
      * @param {Object} deps
      * @param {string} rawName
      * @param {'client'|'show'} referenceType
      * @param {Object} [scheduleRow] - Optional row with Client, Show, Year for override checking
-     * @returns {Promise<Object|null>}
+     * @param {boolean} [fuzzy]
+     * @returns {Promise<{message:string, type:'index-reference', severity:string, clickable:true, referenceType:string, rawValue:string}|null>}
      */
-    static async checkReferenceNameState(deps, rawName, referenceType = 'client', scheduleRow = null) {
+    static async checkReferenceNameState(deps, rawName, referenceType = 'client', scheduleRow = null, fuzzy = true) {
         // If we have schedule row context, check for overrides first
         // Check both schedule and packlist fields since identifiers should match
         if (scheduleRow && scheduleRow.Client && scheduleRow.Show && scheduleRow.Year) {
@@ -379,29 +380,38 @@ class productionUtils_uncached {
         }
 
         const refData = await deps.call(ProductionUtils.computeIdentifierReferenceData);
-        const indexData = (kind === 'show' ? refData.shows : refData.clients).indexData;
-        const rawNorm = normalizeMatchKey(rawValue);
+        if (_indexEntry(refData, kind, _resolveIndexName(refData, kind, rawValue, fuzzy))) return null;
+        return { message: '⚠', type: 'index-reference', severity: SEVERITY.critical, clickable: true, referenceType: kind, rawValue };
+    }
 
-        if (!rawNorm || indexData.length === 0) {
-            return { message: '⚠', type: 'index-reference', severity: SEVERITY.critical, clickable: true, referenceType: kind, rawValue, status: 'missing', bestMatch: null };
-        }
-        if (indexData.some(entry => normalizeMatchKey(entry.name) === rawNorm)) return null;
-        if (indexData.some(entry => Array.isArray(entry.abbreviations) && entry.abbreviations.some(abbr => normalizeMatchKey(abbr) === rawNorm))) return null;
-
-        let bestMatch = '';
-        try {
-            bestMatch = GetTopFuzzyMatch(rawValue, indexData.map(e => e.name), indexData.map(e => (e.abbreviations || []).join(', ')), 2.5);
-        } catch (e) {}
-
-        if (bestMatch) {
-            return { message: bestMatch, type: 'index-reference-resolved', severity: SEVERITY.neutral, clickable: true, referenceType: kind, rawValue, status: 'fuzzy-pass', bestMatch };
-        }
-
-        const sortedCandidates = _rankReferenceCandidates(rawValue, indexData, _guessAbbreviations(rawValue));
-        const topCandidate = sortedCandidates[0];
-        const status = (sortedCandidates.length > 1 && topCandidate.score - sortedCandidates[1].score < 0.15) ? 'ambiguous' : 'missing';
-
-        return { message: '⚠', type: 'index-reference', severity: SEVERITY.critical, clickable: true, referenceType: kind, rawValue, status, bestMatch: topCandidate?.name || null };
+    /**
+     * The canonical name a client/show value is given through the index, when it differs from the
+     * value: one of the name's abbreviations, or the closest name (the fuzzy match identifiers use,
+     * resolveIndexName). null when the value is an index name itself or nothing in the index matches.
+     * @param {Object} deps
+     * @param {string} rawName
+     * @param {'client'|'show'} referenceType
+     * @returns {Promise<{referenceType:string, rawValue:string, canonicalName:string,
+     *          status:'abbreviation'|'fuzzy', matchedAbbreviation:string|null, abbreviations:string[]}|null>}
+     */
+    static async getReferenceNameResolution(deps, rawName, referenceType = 'client') {
+        const kind = referenceType === 'show' ? 'show' : 'client';
+        const rawValue = normalizeText(rawName);
+        const rawKey = normalizeMatchKey(rawValue);
+        if (!rawKey) return null;
+        const refData = await deps.call(ProductionUtils.computeIdentifierReferenceData);
+        const entry = _indexEntry(refData, kind, _resolveIndexName(refData, kind, rawValue, true));
+        if (!entry || normalizeMatchKey(entry.name) === rawKey) return null;
+        const abbreviations = entry.abbreviations || [];
+        const matchedAbbreviation = abbreviations.find(abbr => normalizeMatchKey(abbr) === rawKey) || null;
+        return {
+            referenceType: kind,
+            rawValue,
+            canonicalName: entry.name,
+            status: matchedAbbreviation ? 'abbreviation' : 'fuzzy',
+            matchedAbbreviation,
+            abbreviations
+        };
     }
 
     /**
@@ -422,8 +432,7 @@ class productionUtils_uncached {
             return { referenceType: kind, rawValue: '', options: [] };
         }
 
-        const guessedAbbreviations = _guessAbbreviations(normalizedRaw);
-        const candidates = _rankReferenceCandidates(normalizedRaw, indexData, guessedAbbreviations);
+        const candidates = _rankReferenceCandidates(normalizedRaw, indexData);
         const topScore = candidates[0]?.score ?? 0;
         const topCandidates = includeAllCandidates
             ? candidates.sort((a, b) => a.name.localeCompare(b.name))
@@ -447,7 +456,7 @@ class productionUtils_uncached {
                 label: `Abbreviation for ${candidate.name}`,
                 canonicalName: candidate.name,
                 abbreviation: normalizedRaw,
-                reason: candidate.reason,
+                abbreviations: candidate.abbreviations,
                 score: candidate.score
             });
         });
@@ -500,21 +509,12 @@ class productionUtils_uncached {
         }
 
         const refData = await ProductionUtils.computeIdentifierReferenceData();
-        const indexData = (kind === 'show' ? refData.shows : refData.clients).indexData;
-        const nameNorm = normalizeMatchKey(normalizedName);
-        const nameMatch = nameNorm && (
-            indexData.find(e => normalizeMatchKey(e.name) === nameNorm) ||
-            indexData.find(e => Array.isArray(e.abbreviations) && e.abbreviations.some(a => normalizeMatchKey(a) === nameNorm))
-        );
+        const nameMatch = _indexEntry(refData, kind, normalizedName);
         if (nameMatch) {
             return { applied: false, addedRow: false, rowNumber: null, canonicalName: normalizedName, abbreviation: normalizedAbbreviation, conflict: { field: 'name', value: normalizedName, existingName: nameMatch.name } };
         }
 
-        const abbrNorm = normalizeMatchKey(normalizedAbbreviation);
-        const abbrMatch = abbrNorm && (
-            indexData.find(e => normalizeMatchKey(e.name) === abbrNorm) ||
-            indexData.find(e => Array.isArray(e.abbreviations) && e.abbreviations.some(a => normalizeMatchKey(a) === abbrNorm))
-        );
+        const abbrMatch = _indexEntry(refData, kind, normalizedAbbreviation);
         if (abbrMatch) {
             return { applied: false, addedRow: false, rowNumber: null, canonicalName: normalizedName, abbreviation: normalizedAbbreviation, conflict: { field: 'abbreviation', value: normalizedAbbreviation, existingName: abbrMatch.name } };
         }
@@ -528,6 +528,49 @@ class productionUtils_uncached {
             abbreviation: abbreviations,
             conflict: null
         };
+    }
+
+    /**
+     * Add an abbreviation to an indexed client/show name (adding the name's row when missing). The
+     * abbreviation must not already be a name or an abbreviation in that index. Mutation — uncached.
+     * @param {'client'|'show'} referenceType
+     * @param {string} canonicalName
+     * @param {string} abbreviation
+     * @returns {Promise<{applied:boolean, addedRow:boolean, rowNumber:number|null, abbreviations:string,
+     *          conflict:{field:'abbreviation', value:string, existingName:string}|null}>}
+     */
+    static async addReferenceAbbreviation(referenceType, canonicalName, abbreviation) {
+        const kind = referenceType === 'show' ? 'show' : 'client';
+        const normalizedAbbreviation = normalizeText(abbreviation);
+        const refData = await ProductionUtils.computeIdentifierReferenceData();
+        const existing = _indexEntry(refData, kind, normalizedAbbreviation);
+        if (!normalizeMatchKey(normalizedAbbreviation) || existing) {
+            return { applied: false, addedRow: false, rowNumber: null, abbreviations: '', conflict: { field: 'abbreviation', value: normalizedAbbreviation, existingName: existing?.name || '' } };
+        }
+        const { added, rowNumber, abbreviations } = await productionUtils_uncached.upsertReferenceEntry(kind === 'show' ? 'Shows' : 'Clients', canonicalName, normalizedAbbreviation);
+        return { applied: true, addedRow: added, rowNumber, abbreviations, conflict: null };
+    }
+
+    /**
+     * Remove an abbreviation from an indexed client/show name: values it named stop resolving to the
+     * name. Mutation — uncached.
+     * @param {'client'|'show'} referenceType
+     * @param {string} canonicalName
+     * @param {string} abbreviation
+     * @returns {Promise<{applied:boolean, abbreviations:string}>} applied false when the name doesn't have it
+     */
+    static async removeReferenceAbbreviation(referenceType, canonicalName, abbreviation) {
+        const tabName = referenceType === 'show' ? 'Shows' : 'Clients';
+        const rawData = await Database.getData('CACHE', tabName);
+        const { rowNumber, abbrColIndex } = _locateReferenceRow(rawData, tabName, canonicalName);
+        const key = normalizeMatchKey(abbreviation);
+        const existingText = rowNumber ? String(rawData[rowNumber - 1]?.[abbrColIndex] || '').trim() : '';
+        const tokens = _splitAbbreviations(existingText);
+        const remaining = tokens.filter(token => normalizeMatchKey(token) !== key);
+        if (!key || remaining.length === tokens.length) return { applied: false, abbreviations: existingText };
+        const abbreviations = remaining.join(', ');
+        await Database.setCellValue('CACHE', tabName, rowNumber, abbrColIndex + 1, abbreviations);
+        return { applied: true, abbreviations };
     }
 
     /**
@@ -585,21 +628,10 @@ class productionUtils_uncached {
         if (!normalizedName) return { added: false, rowNumber: null, abbreviations: '' };
 
         const rawData = await Database.getData('CACHE', tabName);
-        const headers = Array.isArray(rawData) && Array.isArray(rawData[0])
-            ? rawData[0].map(h => normalizeHeaderName(h))
-            : [];
-        const nameColIndex = headers.findIndex(h => h === tabName);
-        if (nameColIndex === -1) throw new Error(`[production-utils] Missing ${tabName} column in CACHE/${tabName}`);
-
-        let rowNumber = null;
+        const located = _locateReferenceRow(rawData, tabName, normalizedName);
+        const { headers, nameColIndex, abbrColIndex } = located;
+        let { rowNumber } = located;
         let added = false;
-        for (let i = 1; i < rawData.length; i++) {
-            const existingName = normalizeText(Array.isArray(rawData[i]) ? rawData[i][nameColIndex] : '');
-            if (existingName && existingName.toLowerCase() === normalizedName.toLowerCase()) {
-                rowNumber = i + 1;
-                break;
-            }
-        }
         if (rowNumber === null) {
             const rowValues = new Array(Math.max(headers.length, nameColIndex + 1)).fill('');
             rowValues[nameColIndex] = normalizedName;
@@ -609,8 +641,6 @@ class productionUtils_uncached {
 
         const nextAbbr = normalizeText(abbreviation || '');
         if (!nextAbbr) return { added, rowNumber, abbreviations: '' };
-
-        const abbrColIndex = headers.findIndex(h => h === 'Abbreviations');
         if (abbrColIndex === -1 || !rowNumber) {
             throw new Error(`[production-utils] Missing Abbreviations column in CACHE/${tabName}`);
         }
@@ -650,14 +680,10 @@ class productionUtils_uncached {
         const showMap = new Map();
 
         for (const row of data) {
-            // Normalize show name using fuzzy matching against the show index
+            // The show's name as identifiers resolve it
             const rawShowName = String(row.Show || '').trim();
             if (!rawShowName) continue; // Skip rows without show name
-
-            let canonicalShowName = rawShowName;
-            try {
-                canonicalShowName = _resolveRefPart(rawShowName, referenceData.shows.names, referenceData.shows.abbrs, 2.5);
-            } catch (e) {}
+            const canonicalShowName = _resolveIndexName(referenceData, 'show', rawShowName, true);
 
             // Create key from canonical show name + year (NOT client)
             const year = row.Year || '';
@@ -779,9 +805,10 @@ class productionUtils_uncached {
             };
         }
 
+        // Title parts resolve strictly, as titles match
         const [clientIssue, showIssue] = await Promise.all([
-            deps.call(ProductionUtils.checkReferenceNameState, parts.client, 'client'),
-            deps.call(ProductionUtils.checkReferenceNameState, parts.show, 'show')
+            deps.call(ProductionUtils.checkReferenceNameState, parts.client, 'client', null, false),
+            deps.call(ProductionUtils.checkReferenceNameState, parts.show, 'show', null, false)
         ]);
 
         return {
@@ -1057,7 +1084,7 @@ class productionUtils_uncached {
      * packlist tabs. Deduplicates by rawValue + referenceType so that the same missing
      * name found in multiple sources is represented once with a merged sources list.
      * @param {Object} deps
-     * @returns {Promise<Array<{rawValue:string, referenceType:'client'|'show', status:string, bestMatch:string|null, sources:Array<{sourceType:'schedule'|'packlist', identifier:string}>}>>}
+     * @returns {Promise<Array<{rawValue:string, referenceType:'client'|'show', sources:Array<{sourceType:'schedule'|'packlist', identifier:string}>}>>}
      */
     static async getMissingIndexReferences(deps) {
         const mapping = await deps.call(ProductionUtils.GetMappingFromProductionSchedule);
@@ -1074,8 +1101,6 @@ class productionUtils_uncached {
                 issueMap.set(key, {
                     rawValue: issue.rawValue,
                     referenceType: issue.referenceType,
-                    status: issue.status,
-                    bestMatch: issue.bestMatch || null,
                     sources: []
                 });
             }
@@ -1308,6 +1333,8 @@ export const ProductionUtils = wrapMethods(
         'ensureScheduleReferenceRows',
         'upsertReferenceEntry',
         'addCustomReferenceEntry',
+        'addReferenceAbbreviation',
+        'removeReferenceAbbreviation',
         'addNameOverride',
         'setTransshipLink',
         'removeTransshipLink'
@@ -1568,49 +1595,36 @@ function _mergeAbbreviations(existingText, nextToken) {
     return tokens.join(', ');
 }
 
-function _rankReferenceCandidates(rawValue, indexData, guessedAbbreviations = []) {
-    const rawNorm = normalizeMatchKey(rawValue);
-    const rawUpper = normalizeText(rawValue).toUpperCase();
-    const guessedSet = new Set((guessedAbbreviations || []).map(normalizeMatchKey));
+// Index names ranked by closeness to a value missing from the index (getReferenceResolutionOptions):
+// the edit distance to the name, plus bonuses for a shared start, an abbreviation the value's
+// initials suggest (_guessAbbreviations) and shared words
+function _rankReferenceCandidates(rawValue, indexData) {
+    const rawKey = normalizeMatchKey(rawValue);
+    const guessed = new Set(_guessAbbreviations(rawValue).map(normalizeMatchKey));
+    const rawWords = new Set(normalizeText(rawValue).toUpperCase().split(/\s+/).filter(Boolean));
+    return (indexData || []).map(entry => {
+        const nameKey = normalizeMatchKey(entry.name);
+        const nameWords = new Set(entry.name.toUpperCase().split(/\s+/).filter(Boolean));
+        const sharedWords = [...rawWords].filter(word => nameWords.has(word)).length;
+        const score = 1 - _editDistance(rawKey, nameKey) / Math.max(rawKey.length, nameKey.length, 1)
+            + (nameKey.startsWith(rawKey) || rawKey.startsWith(nameKey) ? 0.2 : 0)
+            + (entry.abbreviations.some(abbr => guessed.has(normalizeMatchKey(abbr))) ? 0.35 : 0)
+            + (rawWords.size && nameWords.size ? sharedWords / Math.max(rawWords.size, nameWords.size) * 0.25 : 0);
+        return { name: entry.name, abbreviations: entry.abbreviations, score };
+    }).sort((a, b) => b.score - a.score);
+}
 
-    const scored = (indexData || []).map(entry => {
-        const nameNorm = normalizeMatchKey(entry.name);
-        const abbrNorms = (entry.abbreviations || []).map(normalizeMatchKey);
-
-        // Levenshtein edit distance between rawNorm and nameNorm
-        const s = rawNorm, t = nameNorm, m = s.length, n = t.length;
-        let nameDistance;
-        if (m === 0) { nameDistance = n; }
-        else if (n === 0) { nameDistance = m; }
-        else {
-            const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-            for (let i = 0; i <= m; i++) dp[i][0] = i;
-            for (let j = 0; j <= n; j++) dp[0][j] = j;
-            for (let i = 1; i <= m; i++)
-                for (let j = 1; j <= n; j++)
-                    dp[i][j] = Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+(s[i-1]===t[j-1]?0:1));
-            nameDistance = dp[m][n];
+// Levenshtein edit distance: every insertion, deletion or substitution counts 1
+function _editDistance(s, t) {
+    let previous = Array.from({ length: t.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= s.length; i++) {
+        const current = [i];
+        for (let j = 1; j <= t.length; j++) {
+            current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (s[i - 1] === t[j - 1] ? 0 : 1));
         }
-
-        const editScore = 1 - (nameDistance / Math.max(m, n, 1));
-        const startsScore = nameNorm.startsWith(rawNorm) || rawNorm.startsWith(nameNorm) ? 0.2 : 0;
-        const guessedAbbrMatch = abbrNorms.some(abbr => guessedSet.has(abbr)) ? 0.35 : 0;
-        const containsRawAsAbbr = abbrNorms.includes(rawNorm) ? 0.45 : 0;
-
-        // Token overlap between rawUpper and entry name
-        const tLeft = new Set(rawUpper.split(/\s+/).filter(Boolean));
-        const tRight = new Set(entry.name.toUpperCase().split(/\s+/).filter(Boolean));
-        const tCommon = (tLeft.size && tRight.size) ? Array.from(tLeft).filter(tok => tRight.has(tok)).length : 0;
-        const tokenOverlap = (tLeft.size && tRight.size ? tCommon / Math.max(tLeft.size, tRight.size) : 0) * 0.25;
-
-        return {
-            name: entry.name,
-            score: editScore + startsScore + guessedAbbrMatch + containsRawAsAbbr + tokenOverlap,
-            reason: containsRawAsAbbr ? 'already close to existing abbreviation' : guessedAbbrMatch ? 'matches guessed abbreviation pattern' : 'fuzzy name similarity'
-        };
-    });
-
-    return scored.sort((a, b) => b.score - a.score);
+        previous = current;
+    }
+    return previous[t.length];
 }
 
 function _guessAbbreviations(rawValue) {
@@ -1659,68 +1673,65 @@ function _isIgnoreOverride(override) {
     return override.schedule === IGNORE_KEYWORD || override.packlist === IGNORE_KEYWORD;
 }
 
-// Fuzzy-resolves a ref part (client or show) against an index; returns the raw value on failure.
-function _resolveRefPart(value, names, abbrs, threshold = undefined) {
-    try {
-        return GetTopFuzzyMatch(value, names, abbrs, threshold) || value;
-    } catch (e) {
-        return value;
-    }
-}
-
-// Resolves a client/show token against an index.
-// Behavior:
-// 1) exact canonical/abbreviation match -> canonical
-// 2) if allowFuzzy=false -> raw
-// 3) if token is short (< shortTokenMin) -> raw
-// 4) fuzzy fallback -> best canonical match or raw
-function _resolveIndexToken(value, names, abbrs, options = {}) {
-    const {
-        allowFuzzy = true,
-        fuzzyThreshold = 2,
-        shortTokenMin = 6
-    } = options;
-
-    const raw = normalizeText(value);
-    const rawNorm = normalizeMatchKey(raw);
-    if (!rawNorm) return raw;
-
-    const safeNames = Array.isArray(names) ? names : [];
-    const safeAbbrs = Array.isArray(abbrs) ? abbrs : [];
-
-    for (let i = 0; i < safeNames.length; i++) {
-        const canonical = normalizeText(safeNames[i] || '');
-        if (!canonical) continue;
-
-        if (normalizeMatchKey(canonical) === rawNorm) {
-            return canonical;
-        }
-
-        const abbrTokens = _splitAbbreviations(safeAbbrs[i] || '');
-        if (abbrTokens.some(token => normalizeMatchKey(token) === rawNorm)) {
-            return canonical;
-        }
-    }
-
-    if (!allowFuzzy) {
-        return raw;
-    }
-
-    if (rawNorm.length < shortTokenMin) {
-        return raw;
-    }
-
-    return _resolveRefPart(raw, safeNames, safeAbbrs, fuzzyThreshold);
-}
-
 // Fuzzy thresholds per index: show names vary more than client names
 const INDEX_FUZZY_THRESHOLD = { client: 2, show: 2.5 };
+// Shorter names match only one look-alike character (O/0 costs 0.5, under this threshold): one
+// letter apart, or a keyboard neighbour (0.7), is another name (AANS, AANA)
+const INDEX_FUZZY_MIN_LENGTH = 6;
+const INDEX_SHORT_FUZZY_THRESHOLD = 0.6;
 
-// A client or show name through its index (resolveIndexName). For short tokens (< 6 chars) the
-// fuzzy fallback is skipped, to prevent one-character aliases (e.g. AANS -> AANA).
+// A client or show name through its index (resolveIndexName), the one index match: its canonical
+// name when the name or one of its abbreviations matches; else, when fuzzy, the one closest name or
+// abbreviation within the threshold (GetTopFuzzyMatch; a tie matches nothing). Names under 6
+// characters match a look-alike character only; longer ones only names with the same short words.
+// Else the name itself.
 function _resolveIndexName(referenceData, kind, name, fuzzy) {
-    const index = kind === 'client' ? referenceData.clients : referenceData.shows;
-    return _resolveIndexToken(name, index.names, index.abbrs, { allowFuzzy: fuzzy, fuzzyThreshold: INDEX_FUZZY_THRESHOLD[kind] });
+    const raw = normalizeText(name);
+    const entry = _indexEntry(referenceData, kind, raw);
+    if (entry) return entry.name;
+    const rawKey = normalizeMatchKey(raw);
+    if (!fuzzy || !rawKey) return raw;
+    const isShort = rawKey.length < INDEX_FUZZY_MIN_LENGTH;
+    const words = _shortWords(raw);
+    // Each candidate token (a name or an abbreviation) with the name it stands for
+    const nameOf = new Map();
+    for (const e of (kind === 'show' ? referenceData.shows : referenceData.clients).indexData) {
+        for (const token of [e.name, ...e.abbreviations]) {
+            if (!nameOf.has(token) && (isShort || _shortWords(token) === words)) nameOf.set(token, e.name);
+        }
+    }
+    try {
+        return nameOf.get(GetTopFuzzyMatch(raw, [...nameOf.keys()], null, isShort ? INDEX_SHORT_FUZZY_THRESHOLD : INDEX_FUZZY_THRESHOLD[kind])) || raw;
+    } catch (e) {
+        return raw; // nothing within the threshold, or a tie
+    }
+}
+
+// A name's words of 1-3 characters (letters and digits, upper case, sorted). They tell shows apart
+// (STAGE C, STAGE D; SHOPTALK, SHOPTALK EU), so a fuzzy match must keep every one: none changed,
+// added or dropped.
+function _shortWords(text) {
+    return String(text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(w => w && w.length <= 3).sort().join(' ');
+}
+
+// The index entry a name names exactly: by its name, else one of its abbreviations (null when none)
+function _indexEntry(referenceData, kind, name) {
+    const key = normalizeMatchKey(name);
+    if (!key) return null;
+    const { indexData } = kind === 'show' ? referenceData.shows : referenceData.clients;
+    return indexData.find(e => normalizeMatchKey(e.name) === key)
+        || indexData.find(e => e.abbreviations.some(a => normalizeMatchKey(a) === key)) || null;
+}
+
+// A CACHE/Clients or CACHE/Shows row by its name (case-insensitive): the header indexes, and its
+// sheet row number (null when the name has no row)
+function _locateReferenceRow(rawData, tabName, name) {
+    const headers = Array.isArray(rawData?.[0]) ? rawData[0].map(h => normalizeHeaderName(h)) : [];
+    const nameColIndex = headers.indexOf(tabName);
+    if (nameColIndex === -1) throw new Error(`[production-utils] Missing ${tabName} column in CACHE/${tabName}`);
+    const lower = normalizeText(name).toLowerCase();
+    const index = lower ? rawData.findIndex((row, i) => i > 0 && normalizeText(row?.[nameColIndex]).toLowerCase() === lower) : -1;
+    return { headers, nameColIndex, abbrColIndex: headers.indexOf('Abbreviations'), rowNumber: index > 0 ? index + 1 : null };
 }
 
 // A schedule row's identifier parts (resolveIdentifierParts). Inputs are normalized so every caller

@@ -495,19 +495,29 @@ class Requests_uncached {
     }
 
     /**
-     * Analyze a schedule row's client/show value against reference index data.
-     * Returns a clickable alert object when attention is needed, otherwise null.
-     * Now supports checking for NameOverrides to suppress alerts when overrides exist.
+     * A schedule row's client/show value against the index, as a card payload: the alert when the
+     * index doesn't name the value (checkReferenceNameState; a NameOverride suppresses it), else the
+     * canonical name the value is given when it differs (getReferenceNameResolution: an abbreviation
+     * or the closest name; a note), else null. Both match as the row's identifier does.
      * @param {Object} deps
-     * @param {string|Object} rawNameOrRow - Raw name string (legacy) or row object with Client/Show/Year
+     * @param {Object} row - Row with Client, Show and Year
      * @param {'client'|'show'} referenceType
      * @returns {Promise<Object|null>}
      */
     static async checkScheduleReferenceState(deps, row, referenceType) {
-        return await deps.call(ProductionUtils.checkReferenceNameState,
-            row[referenceType === 'client' ? 'Client' : 'Show'],
-            referenceType,
-            row);
+        const rawName = row[referenceType === 'client' ? 'Client' : 'Show'];
+        const issue = await deps.call(ProductionUtils.checkReferenceNameState, rawName, referenceType, row);
+        if (issue) return issue;
+        const resolution = await deps.call(ProductionUtils.getReferenceNameResolution, rawName, referenceType);
+        if (!resolution) return null;
+        return {
+            ...resolution,
+            message: resolution.canonicalName,
+            type: 'index-reference-resolved',
+            severity: SEVERITY.note,
+            clickable: true,
+            bestMatch: resolution.canonicalName
+        };
     }
 
     /**
@@ -545,16 +555,40 @@ class Requests_uncached {
     }
 
     /**
-     * Append an abbreviation token to an indexed client/show.
+     * Add an abbreviation to an indexed client/show (ProductionUtils.addReferenceAbbreviation): not
+     * applied, with the conflict, when the abbreviation is already a name or abbreviation there.
      * Mutation — uncached.
      * @param {'client'|'show'} referenceType
      * @param {string} canonicalName
      * @param {string} abbreviation
-     * @returns {Promise<{updated:boolean,addedRow:boolean,rowNumber:number|null,abbreviations:string}>}
+     * @returns {Promise<{applied:boolean,addedRow:boolean,rowNumber:number|null,abbreviations:string,conflict:Object|null}>}
      */
     static async appendScheduleReferenceAbbreviation(referenceType, canonicalName, abbreviation) {
-        const referenceTab = referenceType === 'show' ? 'Shows' : 'Clients';
-        return await ProductionUtils.upsertReferenceEntry(referenceTab, canonicalName, abbreviation);
+        return await ProductionUtils.addReferenceAbbreviation(referenceType, canonicalName, abbreviation);
+    }
+
+    /**
+     * Remove an abbreviation from an indexed client/show (ProductionUtils.removeReferenceAbbreviation).
+     * Mutation — uncached.
+     * @param {'client'|'show'} referenceType
+     * @param {string} canonicalName
+     * @param {string} abbreviation
+     * @returns {Promise<{applied:boolean, abbreviations:string}>}
+     */
+    static async removeScheduleReferenceAbbreviation(referenceType, canonicalName, abbreviation) {
+        return await ProductionUtils.removeReferenceAbbreviation(referenceType, canonicalName, abbreviation);
+    }
+
+    /**
+     * The client or show index (CACHE/Clients, CACHE/Shows): each name with its abbreviations, in
+     * sheet order. The abbreviation manager lists it.
+     * @param {Object} deps
+     * @param {'client'|'show'} referenceType
+     * @returns {Promise<Array<{name:string, abbreviations:string[]}>>}
+     */
+    static async getScheduleReferenceIndex(deps, referenceType) {
+        const refData = await deps.call(ProductionUtils.computeIdentifierReferenceData);
+        return (referenceType === 'show' ? refData.shows : refData.clients).indexData;
     }
 
     /**
@@ -2127,6 +2161,7 @@ const MUTATION_AREAS = {
     ensureScheduleReferenceRows: 'schedule',
     addScheduleReferenceName: 'schedule',
     appendScheduleReferenceAbbreviation: 'schedule',
+    removeScheduleReferenceAbbreviation: 'schedule',
     addCustomScheduleReferenceEntry: 'schedule',
     addNameOverride: 'schedule',
     setTransshipLink: 'schedule',

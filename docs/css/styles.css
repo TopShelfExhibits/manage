@@ -1164,6 +1164,11 @@ button.view-select-menu:hover {
 .hamburger-menu ul li:first-child button {
     margin: 0;
 }
+/* A menu option's secondary text (an index name's abbreviations), after its label */
+.hamburger-menu button small {
+    color: var(--color-text-light);
+    margin-left: var(--padding-sm);
+}
 
 
 

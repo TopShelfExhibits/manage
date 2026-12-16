@@ -1,5 +1,5 @@
 import { html, Requests, parseDate, toUSDateString, parseBoothSquareFeet, DataView, getReactiveStore, createAnalysisConfig, invalidateCache, Priority, runNonessentialAnalysisOnAllStores, SEVERITY, canEdit } from '../../index.js';
-import { IndexResolutionComponent } from '../interface/IndexResolutionModal.js';
+import { IndexResolutionComponent, IndexNameComponent, indexConflictMessage } from '../interface/IndexResolutionModal.js';
 import { TransshipmentModal } from '../interface/ScheduleModals.js';
 import { ShowOutputFiles } from './ShowOutputFiles.js';
 import { buildScheduleFields } from '../../../data_management/abstraction/scheduleFields.js';
@@ -159,8 +159,8 @@ export const ScheduleTableComponent = {
         error() {
             return this.scheduleTableStore ? this.scheduleTableStore.error : null;
         },
-        // A client or show name of these rows missing from the index (a fuzzy match that passes is
-        // no error): the page's header shows an alert that opens the index mismatch report
+        // A client or show name of these rows the index doesn't name (red; a white card names it): the
+        // page's header shows an alert that opens the index mismatch report
         hasIndexIssues() {
             const isError = (issue) => issue?.severity === SEVERITY.critical;
             return this.tableData.some(row => isError(row.AppData?.clientIndexIssue) || isError(row.AppData?.showIndexIssue));
@@ -213,7 +213,9 @@ export const ScheduleTableComponent = {
                         return this.getIndexIssueCards(row, key).map(c => ({
                             ...c,
                             severity: c.severity || SEVERITY.critical,
-                            title: 'Missing from index: ' + c.rawValue,
+                            title: c.canonicalName
+                                ? `${c.rawValue} is named ${c.canonicalName} through the index`
+                                : 'Missing from index: ' + c.rawValue,
                             action: c.clickable ? c.action : null
                         }));
                     case 'Ship':
@@ -446,34 +448,39 @@ recreateStore() {
                 return [];
             }
 
-            // Fixing a name edits the schedule's references
-            const fixable = canEdit('schedule');
-            if (columnKey === 'Client' && row.AppData.clientIndexIssue) {
-                return [{
-                    ...row.AppData.clientIndexIssue,
-                    action: row.AppData.clientIndexIssue.clickable && fixable
-                        ? () => this.handleIndexIssueClick(row, row.AppData.clientIndexIssue)
-                        : null
-                }];
-            }
-
-            if (columnKey === 'Show' && row.AppData.showIndexIssue) {
-                return [{
-                    ...row.AppData.showIndexIssue,
-                    action: row.AppData.showIndexIssue.clickable && fixable
-                        ? () => this.handleIndexIssueClick(row, row.AppData.showIndexIssue)
-                        : null
-                }];
-            }
-
-            return [];
+            const issue = columnKey === 'Client' ? row.AppData.clientIndexIssue
+                : columnKey === 'Show' ? row.AppData.showIndexIssue
+                : null;
+            if (!issue) return [];
+            // Fixing a name edits the schedule's references; a canonical name (white card) opens for
+            // anyone, to show the name's abbreviations
+            const opens = issue.clickable && (issue.canonicalName || canEdit('schedule'));
+            return [{ ...issue, action: opens ? () => this.handleIndexIssueClick(row, issue) : null }];
         },
         async handleIndexIssueClick(row, issue) {
             if (!issue?.referenceType || !issue?.rawValue) {
                 return;
             }
+            if (issue.canonicalName) {
+                this.showIndexNameModal(issue);
+                return;
+            }
 
             await this.showIndexResolutionModal(row, issue, false);
+        },
+        // The canonical name a value is given, its abbreviations, and Add Abbreviation (IndexNameComponent)
+        showIndexNameModal(issue) {
+            const kind = issue.referenceType === 'show' ? 'Show' : 'Client';
+            this.$modal.custom(IndexNameComponent, {
+                issue,
+                onAddAbbreviation: canEdit('schedule')
+                    ? async (abbreviation) => {
+                        const result = await Requests.appendScheduleReferenceAbbreviation(issue.referenceType, issue.canonicalName, abbreviation);
+                        return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, abbreviation) };
+                    }
+                    : null,
+                modalClass: 'hamburger-menu'
+            }, `${kind}: ${issue.canonicalName}`);
         },
         async showIndexResolutionModal(row, issue, includeAllCandidates = false) {
             try {
@@ -565,30 +572,19 @@ recreateStore() {
                     await Requests.addScheduleReferenceName(issue.referenceType, option.canonicalName);
                     return { applied: true };
                 } else if (option.actionType === 'add-abbreviation') {
-                    await Requests.appendScheduleReferenceAbbreviation(
+                    const result = await Requests.appendScheduleReferenceAbbreviation(
                         issue.referenceType,
                         option.canonicalName,
                         option.abbreviation
                     );
-                    return { applied: true };
+                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, option.abbreviation) };
                 } else if (option.actionType === 'add-custom') {
                     const result = await Requests.addCustomScheduleReferenceEntry(
                         issue.referenceType,
                         option.canonicalName,
                         option.abbreviation
                     );
-
-                    if (!result?.applied) {
-                        const conflictName = result?.conflict?.existingName || '';
-                        const conflictValue = result?.conflict?.value || option.canonicalName;
-                        const fieldLabel = result?.conflict?.field === 'abbreviation' ? 'abbreviation' : 'name';
-                        return {
-                            applied: false,
-                            message: `The ${fieldLabel} "${conflictValue}" already exists${conflictName ? ` on ${conflictName}` : ''}.`
-                        };
-                    }
-
-                    return { applied: true };
+                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, option.canonicalName) };
                 } else {
                     return { applied: false };
                 }

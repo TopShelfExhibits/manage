@@ -1,5 +1,5 @@
 import { html, DataView, Requests, getReactiveStore, NavigationRegistry, canEdit } from '../../index.js';
-import { IndexResolutionComponent } from '../interface/IndexResolutionModal.js';
+import { IndexResolutionComponent, indexConflictMessage } from '../interface/IndexResolutionModal.js';
 
 /**
  * Keyword used in NameOverrides table to indicate "ignore forever" (permanently suppress alerts).
@@ -106,22 +106,16 @@ export const IndexMismatchReport = {
                         if (option.actionType === 'add-new') {
                             await Requests.addScheduleReferenceName(row.referenceType, option.canonicalName);
                         } else if (option.actionType === 'add-abbreviation') {
-                            await Requests.appendScheduleReferenceAbbreviation(row.referenceType, option.canonicalName, option.abbreviation);
+                            const result = await Requests.appendScheduleReferenceAbbreviation(row.referenceType, option.canonicalName, option.abbreviation);
+                            if (!result?.applied) throw new Error(indexConflictMessage(result, option.abbreviation));
                         } else if (option.actionType === 'add-custom') {
                             const result = await Requests.addCustomScheduleReferenceEntry(row.referenceType, option.canonicalName, option.abbreviation);
                             if (!result?.applied) {
                                 // If name conflicts, add as abbreviation to the existing entry instead
-                                if (result?.conflict?.field === 'name' && result?.conflict?.existingName) {
-                                    await Requests.appendScheduleReferenceAbbreviation(
-                                        row.referenceType,
-                                        result.conflict.existingName,
-                                        option.abbreviation
-                                    );
-                                } else {
-                                    const conflictValue = result?.conflict?.value || option.canonicalName;
-                                    const fieldLabel = result?.conflict?.field === 'abbreviation' ? 'abbreviation' : 'name';
-                                    throw new Error(`The ${fieldLabel} "${conflictValue}" already exists in the index.`);
-                                }
+                                const appended = result?.conflict?.field === 'name' && result?.conflict?.existingName
+                                    ? await Requests.appendScheduleReferenceAbbreviation(row.referenceType, result.conflict.existingName, option.abbreviation)
+                                    : result;
+                                if (!appended?.applied) throw new Error(indexConflictMessage(appended, option.canonicalName));
                             }
                         } else if (option.actionType === 'add-override-link' || option.actionType === 'add-override-ignore') {
                             await Requests.addNameOverride(option.scheduleId || '', option.packlistId || '');

@@ -1,5 +1,125 @@
-import { html, Requests, DataView, ScheduleFilterSelect, toISODateString, parseDate, getReactiveStore, runNonessentialAnalysisOnAllStores } from '../../index.js';
+import { html, Requests, DataView, ScheduleFilterSelect, toISODateString, parseDate, getReactiveStore, runNonessentialAnalysisOnAllStores, canEdit } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
+import { IndexValueEntryComponent, indexConflictMessage } from './IndexResolutionModal.js';
+
+// The index manager's table: a name and its abbreviations, both searched
+const INDEX_MANAGER_VIEWS = {
+    id: 'index-manager',
+    default: 'table',
+    theme: 'gray',
+    views: [{
+        id: 'table', name: 'Index', layout: 'table',
+        columns: ['name', 'abbreviations'],
+        sortable: ['name'],
+        sort: { key: 'name', dir: 'asc' },
+        // The modal draws the abbreviations, each with its remove button, and Add (#cell)
+        style: { abbreviations: { cell: 'slot' } }
+    }]
+};
+
+/**
+ * The client and show indexes (CACHE/Clients, CACHE/Shows): each name with its abbreviations,
+ * searched by both. Users who may edit the schedule add and remove abbreviations. A new one must not
+ * already be a name or abbreviation in that index; removing one stops the values it named from
+ * resolving to the name (their identifiers change).
+ */
+export const IndexManagerModal = {
+    components: { DataView },
+    inject: ['$modal'],
+    props: {
+        referenceType: { type: String, default: 'client' }
+    },
+    data() {
+        return {
+            kind: this.referenceType === 'show' ? 'show' : 'client',
+            store: null,
+            busyName: '',
+            INDEX_MANAGER_VIEWS
+        };
+    },
+    computed: {
+        fields() {
+            return [
+                { key: 'name', label: this.kind === 'show' ? 'Show' : 'Client' },
+                { key: 'abbreviations', label: 'Abbreviations' }
+            ];
+        },
+        mayEdit() {
+            return canEdit('schedule');
+        }
+    },
+    watch: {
+        kind: {
+            immediate: true,
+            handler(kind) {
+                this.store = getReactiveStore(Requests.getScheduleReferenceIndex, null, [kind]);
+            }
+        }
+    },
+    methods: {
+        addAbbreviation(row) {
+            this.$modal.custom(IndexValueEntryComponent, {
+                label: `A new abbreviation for ${row.name}. It must not already be a name or abbreviation in the ${this.kind} index.`,
+                placeholder: 'abbreviation...',
+                onSubmit: async (abbreviation) => {
+                    const result = await Requests.appendScheduleReferenceAbbreviation(this.kind, row.name, abbreviation);
+                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, abbreviation) };
+                },
+                modalClass: 'hamburger-menu'
+            }, `Add abbreviation for ${row.name}`);
+        },
+        removeAbbreviation(row, abbreviation) {
+            this.$modal.confirm(
+                `Remove "${abbreviation}" from ${row.name}? Schedule and pack list names written "${abbreviation}" will no longer be read as ${row.name}.`,
+                async () => {
+                    this.busyName = row.name;
+                    try {
+                        const result = await Requests.removeScheduleReferenceAbbreviation(this.kind, row.name, abbreviation);
+                        if (!result?.applied) this.$modal.alert(`${row.name} no longer has the abbreviation "${abbreviation}".`, 'Not removed');
+                    } catch (error) {
+                        this.$modal.error(`Failed to remove the abbreviation: ${error.message}`, 'Error');
+                    } finally {
+                        this.busyName = '';
+                    }
+                },
+                null,
+                'Remove abbreviation',
+                'Remove'
+            );
+        }
+    },
+    template: html`
+        <DataView
+            :fields="fields"
+            :rows="store?.data || []"
+            :registry="INDEX_MANAGER_VIEWS"
+            :is-loading="store?.isLoading || false"
+            :error="store?.error || null"
+            :show-search="true"
+            :show-refresh="false"
+            :sync-search-with-url="false"
+            :empty-message="'The ' + kind + ' index is empty.'"
+            loading-message="Loading the index..."
+        >
+            <template #header-area>
+                <div class="button-bar">
+                    <button @click="kind = 'client'" :class="kind === 'client' ? 'blue' : 'white'">Clients</button>
+                    <button @click="kind = 'show'" :class="kind === 'show' ? 'blue' : 'white'">Shows</button>
+                </div>
+            </template>
+            <template #cell="{ row, field }">
+                <template v-if="field.key === 'abbreviations'">
+                    <div v-for="abbreviation in row.abbreviations" :key="abbreviation" class="button-bar">
+                        <div class="card">{{ abbreviation }}</div>
+                        <button v-if="mayEdit" @click="removeAbbreviation(row, abbreviation)" :disabled="busyName === row.name" class="red button-symbol" :title="'Remove ' + abbreviation"><span class="material-symbols-outlined">close</span></button>
+                    </div>
+                    <button v-if="mayEdit" @click="addAbbreviation(row)" :disabled="busyName === row.name" class="white button-symbol" :title="'Add an abbreviation for ' + row.name">+</button>
+                    <span v-else-if="!row.abbreviations.length">—</span>
+                </template>
+            </template>
+        </DataView>
+    `
+};
 
 // Converts ScheduleFilterSelect textFilters array to getProductionScheduleData searchParams format
 function buildSearchParams(textFilters) {

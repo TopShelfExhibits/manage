@@ -625,6 +625,11 @@ class FuzzyMatcher {
     M: ['N', 'J']
   }));
 
+  // Substitution costs: a look-alike character (O/0) 0.5, a keyboard neighbour 0.7, any other 1.
+  // Under a threshold of 0.6 only look-alikes match (the index's short names).
+  static #VISUAL_COST = 0.5;
+  static #KEYBOARD_COST = 0.7;
+
   static #visualSimilarityPairs = [
     ['O', '0'], ['L', '1'], ['I', 'L'], ['C', 'E'], ['G', 'Q'], ['U', 'V'], ['M', 'N'], [' ', '_'], [' ', '-']
   ];
@@ -723,7 +728,7 @@ class FuzzyMatcher {
     if (n === 0) return m;
 
     let dp = Array.from({ length: m + 2 }, () =>
-      new Uint16Array(n + 2).fill(0)
+      new Float64Array(n + 2).fill(0) // fractional costs: a whole-number array would round them to 0
     );
 
     const INF = m + n;
@@ -777,14 +782,14 @@ class FuzzyMatcher {
     // Visual similarity check
     for (const pair of FuzzyMatcher.#visualSimilarityPairs) {
       if ((pair[0] === charA && pair[1] === charB) || (pair[1] === charA && pair[0] === charB)) {
-        return 0.7;
+        return FuzzyMatcher.#VISUAL_COST;
       }
     }
 
     // Keyboard adjacency check
     const adj = FuzzyMatcher.#keyboardAdjacencyMap.get(charA);
     if (adj && adj.includes(charB)) {
-      return 0.7;
+      return FuzzyMatcher.#KEYBOARD_COST;
     }
 
     return 1;

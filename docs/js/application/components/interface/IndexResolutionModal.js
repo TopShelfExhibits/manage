@@ -6,6 +6,136 @@ import { html, Requests } from '../../index.js';
  */
 const IGNORE_KEYWORD = '__IGNORE__';
 
+/** The message for a refused index write (a conflict from addCustomReferenceEntry or addReferenceAbbreviation) */
+export function indexConflictMessage(result, fallbackValue = '') {
+    const conflictName = result?.conflict?.existingName || '';
+    const conflictValue = result?.conflict?.value || fallbackValue;
+    const fieldLabel = result?.conflict?.field === 'abbreviation' ? 'abbreviation' : 'name';
+    return `The ${fieldLabel} "${conflictValue}" already exists${conflictName ? ` on ${conflictName}` : ''}.`;
+}
+
+/**
+ * A modal asking for one new index value: a custom client/show name, or an abbreviation.
+ * onSubmit(value) → { applied, message }: closes when applied, else shows the message.
+ */
+export const IndexValueEntryComponent = {
+    props: {
+        label: String,
+        placeholder: String,
+        initialValue: { type: String, default: '' },
+        onSubmit: Function
+    },
+    data() {
+        return {
+            value: this.initialValue,
+            isSubmitting: false,
+            errorMessage: ''
+        };
+    },
+    methods: {
+        async submit() {
+            if (this.isSubmitting) return;
+            const nextValue = this.value.trim();
+            if (!nextValue) {
+                this.errorMessage = 'Enter a value before submitting.';
+                return;
+            }
+            this.isSubmitting = true;
+            this.errorMessage = '';
+            try {
+                const result = await this.onSubmit?.(nextValue);
+                if (result?.applied) {
+                    this.$emit('close-modal');
+                    return;
+                }
+                this.errorMessage = result?.message || 'That value already exists in the index or abbreviations.';
+            } catch (error) {
+                this.errorMessage = error?.message || 'Unable to add the entry.';
+            } finally {
+                this.isSubmitting = false;
+            }
+        }
+    },
+    template: html`
+        <div :style="isSubmitting ? 'opacity: 0.7;' : ''">
+            <label>{{ label }}</label>
+            <div class="input-container" style="margin-bottom: 0.75rem;">
+                <input
+                    type="text"
+                    v-model="value"
+                    :disabled="isSubmitting"
+                    :placeholder="placeholder"
+                    class="search-input"
+                    style="width: 100%;"
+                    @keydown.enter.prevent="submit"
+                />
+            </div>
+            <p v-if="errorMessage" style="color: var(--color-red); margin-bottom: 0.75rem;">{{ errorMessage }}</p>
+            <div class="button-bar">
+                <button @click="submit" :disabled="isSubmitting || !value.trim()" class="blue">Submit</button>
+                <button @click="$emit('close-modal')" :disabled="isSubmitting" class="gray">Cancel</button>
+            </div>
+        </div>
+    `
+};
+
+/**
+ * The canonical name a schedule client/show value is given through the index (its white card,
+ * Requests.checkScheduleReferenceState): how it matched, the name's abbreviations, and Add
+ * Abbreviation, which asks for a new one (filled in with the value when it matched by closeness,
+ * so adding it makes the match exact).
+ *
+ * Props:
+ *   issue              { referenceType, rawValue, canonicalName, status: 'abbreviation'|'fuzzy', matchedAbbreviation, abbreviations }
+ *   onAddAbbreviation  async (abbreviation) => { applied, message }; omitted when the user can't edit
+ */
+export const IndexNameComponent = {
+    inject: ['$modal'],
+    props: {
+        issue: Object,
+        onAddAbbreviation: { type: Function, default: null }
+    },
+    computed: {
+        kind() {
+            return this.issue.referenceType === 'show' ? 'show' : 'client';
+        },
+        matchText() {
+            return this.issue.status === 'abbreviation'
+                ? `"${this.issue.rawValue}" is an abbreviation of ${this.issue.canonicalName} in the ${this.kind} index.`
+                : `"${this.issue.rawValue}" is not in the ${this.kind} index; the closest name, ${this.issue.canonicalName}, is used.`;
+        },
+        abbreviations() {
+            return this.issue.abbreviations || [];
+        }
+    },
+    methods: {
+        openAddAbbreviation() {
+            this.$modal.custom(IndexValueEntryComponent, {
+                label: `A new abbreviation for ${this.issue.canonicalName}. It must not already be a name or abbreviation in the ${this.kind} index.`,
+                placeholder: 'abbreviation...',
+                initialValue: this.issue.status === 'fuzzy' ? this.issue.rawValue : '',
+                onSubmit: async (abbreviation) => {
+                    const result = await this.onAddAbbreviation(abbreviation);
+                    if (result?.applied) this.$emit('close-modal');
+                    return result;
+                },
+                modalClass: 'hamburger-menu'
+            }, `Add abbreviation for ${this.issue.canonicalName}`);
+        }
+    },
+    template: html`
+        <p>{{ matchText }}</p>
+        <label>{{ abbreviations.length ? 'Abbreviations of ' + issue.canonicalName : issue.canonicalName + ' has no abbreviations.' }}</label>
+        <ul v-if="abbreviations.length">
+            <li v-for="abbreviation in abbreviations" :key="abbreviation">
+                <div class="card" :class="abbreviation === issue.matchedAbbreviation ? 'white' : ''">{{ abbreviation }}</div>
+            </li>
+        </ul>
+        <button v-if="onAddAbbreviation" class="blue" @click="openAddAbbreviation">Add abbreviation</button>
+    `,
+    inheritAttrs: false
+};
+
 /**
  * Shared modal component for resolving missing client/show index entries.
  * Used by ScheduleTable, PacklistTable, and IndexMismatchReport.
@@ -48,8 +178,9 @@ export const IndexResolutionComponent = {
                 return this.options;
             }
             const search = this.filterText.trim().toLowerCase();
+            // A name is found by its abbreviations too
             return this.options.filter(option => {
-                const searchableText = option.canonicalName || option.label;
+                const searchableText = [option.canonicalName || option.label, ...(option.abbreviations || [])].join(' ');
                 return searchableText.toLowerCase().includes(search);
             });
         },
@@ -79,67 +210,9 @@ export const IndexResolutionComponent = {
         async openCustomEntryModal() {
             if (this.isSubmitting) return;
 
-            const CustomEntryComponent = {
-                props: {
-                    issue: Object,
-                    onSubmit: Function
-                },
-                data() {
-                    return {
-                        customName: '',
-                        isSubmitting: false,
-                        errorMessage: ''
-                    };
-                },
-                methods: {
-                    async submitCustomName() {
-                        if (this.isSubmitting) return;
-                        const nextName = this.customName.trim();
-                        if (!nextName) {
-                            this.errorMessage = 'Enter a name before submitting.';
-                            return;
-                        }
-                        this.isSubmitting = true;
-                        this.errorMessage = '';
-                        try {
-                            const result = await this.onSubmit?.(nextName);
-                            if (result?.applied) {
-                                this.$emit('close-modal');
-                                return;
-                            }
-                            this.errorMessage = result?.message || 'That value already exists in the index or abbreviations.';
-                        } catch (error) {
-                            this.errorMessage = error?.message || 'Unable to add the custom entry.';
-                        } finally {
-                            this.isSubmitting = false;
-                        }
-                    }
-                },
-                template: html`
-                    <div :style="isSubmitting ? 'opacity: 0.7;' : ''">
-                        <label>The new name must not already exist in the index or abbreviations.</label>
-                        <div class="input-container" style="margin-bottom: 0.75rem;">
-                            <input
-                                type="text"
-                                v-model="customName"
-                                :disabled="isSubmitting"
-                                :placeholder="'new ' + issue.referenceType + ' name...'"
-                                class="search-input"
-                                style="width: 100%;"
-                                @keydown.enter.prevent="submitCustomName"
-                            />
-                        </div>
-                        <p v-if="errorMessage" style="color: var(--color-red); margin-bottom: 0.75rem;">{{ errorMessage }}</p>
-                        <div class="button-bar">
-                            <button @click="submitCustomName" :disabled="isSubmitting || !customName.trim()" class="blue">Submit</button>
-                            <button @click="$emit('close-modal')" :disabled="isSubmitting" class="gray">Cancel</button>
-                        </div>
-                    </div>
-                `
-            };
-
-            this.$modal.custom(CustomEntryComponent, {
-                issue: this.issue,
+            this.$modal.custom(IndexValueEntryComponent, {
+                label: 'The new name must not already exist in the index or abbreviations.',
+                placeholder: `new ${this.issue.referenceType} name...`,
                 onSubmit: async (customName) => {
                     if (this.onSelectOption) {
                         const result = await this.onSelectOption({
@@ -290,6 +363,7 @@ export const IndexResolutionComponent = {
                         style="text-align: left;"
                     >
                         {{ option.label }}
+                        <small v-if="option.abbreviations?.length">{{ option.abbreviations.join(', ') }}</small>
                     </button>
                 </li>
                 <li>
@@ -418,18 +492,11 @@ export const packlistIndexResolutionMixin = {
                 if (option.actionType === 'add-new') {
                     await Requests.addScheduleReferenceName(referenceType, option.canonicalName);
                 } else if (option.actionType === 'add-abbreviation') {
-                    await Requests.appendScheduleReferenceAbbreviation(referenceType, option.canonicalName, option.abbreviation);
+                    const result = await Requests.appendScheduleReferenceAbbreviation(referenceType, option.canonicalName, option.abbreviation);
+                    if (!result?.applied) return { applied: false, message: indexConflictMessage(result, option.abbreviation) };
                 } else if (option.actionType === 'add-custom') {
                     const result = await Requests.addCustomScheduleReferenceEntry(referenceType, option.canonicalName, option.abbreviation);
-                    if (!result?.applied) {
-                        const conflictName = result?.conflict?.existingName || '';
-                        const conflictValue = result?.conflict?.value || option.canonicalName;
-                        const fieldLabel = result?.conflict?.field === 'abbreviation' ? 'abbreviation' : 'name';
-                        return {
-                            applied: false,
-                            message: `The ${fieldLabel} "${conflictValue}" already exists${conflictName ? ` on ${conflictName}` : ''}.`
-                        };
-                    }
+                    if (!result?.applied) return { applied: false, message: indexConflictMessage(result, option.canonicalName) };
                     return { applied: true };
                 } else {
                     return { applied: false };

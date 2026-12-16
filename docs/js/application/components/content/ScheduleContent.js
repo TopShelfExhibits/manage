@@ -1,5 +1,5 @@
 import { html, ScheduleTableComponent, hamburgerMenuRegistry, DashboardToggleComponent, NavigationRegistry, Requests, ScheduleFilterSelect } from '../../index.js';
-import { TransshipmentModal } from '../interface/ScheduleModals.js';
+import { TransshipmentModal, IndexManagerModal } from '../interface/ScheduleModals.js';
 import { DesignQueueContent } from './DesignQueueContent.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 
@@ -17,7 +17,8 @@ export const ScheduleMenuComponent = {
         menuItems() {
             return [
                 { label: 'Design Queue', action: 'designQueue' },
-                { label: 'Manage Transshipments', action: 'manageTransshipments' }
+                { label: 'Manage Transshipments', action: 'manageTransshipments' },
+                { label: 'Client and Show Abbreviations', action: 'manageAbbreviations' }
             ];
         }
     },
@@ -32,6 +33,9 @@ export const ScheduleMenuComponent = {
                     break;
                 case 'manageTransshipments':
                     this.$modal.custom(TransshipmentModal, { size: 'page', tall: true }, 'Manage Transshipments');
+                    break;
+                case 'manageAbbreviations':
+                    this.$modal.custom(IndexManagerModal, { size: 'page', tall: true }, 'Client and Show Abbreviations');
                     break;
                 case 'advancedSearch':
                     if (this.navigateToPath) {

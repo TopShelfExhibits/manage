@@ -2980,6 +2980,92 @@ test('SCHEDULE INDEX', 'getOverrideTargets with schedule source returns unattach
     if (!Array.isArray(result)) throw new Error('expected array from getOverrideTargets(schedule)');
 });
 
+// ── Index names on the schedule ──────────────────────────────────────────────
+// The canonical name a schedule value is given (its white card) and the abbreviations shown with
+// it. Fixtures (CACHE/Clients, CACHE/Shows): AUSTAL USA has the abbreviation AUSTAL; BECKERS
+// HOSPITAL REVIEW has BECKERS HR; TECHCORP and WORKBOAT have none.
+const _scheduleNameState = (client, show, referenceType) =>
+    Requests.checkScheduleReferenceState({ Client: client, Show: show, Year: '2023' }, referenceType);
+
+test('INDEX NAMES', 'a value matched by an abbreviation shows its canonical name as a note', async () => {
+    const { type, severity, message, canonicalName, status, matchedAbbreviation, abbreviations } = await _scheduleNameState('Austal', 'Workboat', 'client');
+    assertEqual({ type, severity, message, canonicalName, status, matchedAbbreviation, abbreviations },
+        { type: 'index-reference-resolved', severity: SEVERITY.note, message: 'AUSTAL USA', canonicalName: 'AUSTAL USA', status: 'abbreviation', matchedAbbreviation: 'AUSTAL', abbreviations: ['AUSTAL'] },
+        'Austal is named AUSTAL USA through its abbreviation');
+    assertEqual(await _scheduleNameState('Austal', 'Workboat', 'show'), null, 'an index name itself shows nothing');
+});
+
+test('INDEX NAMES', 'a value matched by the closest name shows the name identifiers use', async () => {
+    const show = await _scheduleNameState('Austal', 'Beckers Hospital Reveiw', 'show');
+    assertEqual([show.canonicalName, show.status, show.matchedAbbreviation, show.abbreviations], ['BECKERS HOSPITAL REVIEW', 'fuzzy', null, ['BECKERS HR']], 'a misspelled show');
+    assertEqual(await Requests.computeIdentifier('Beckers Hospital Reveiw', 'Austal', '2023'), 'AUSTAL USA 2023 BECKERS HOSPITAL REVIEW', 'the identifier uses the same names');
+    const missing = await _scheduleNameState('Zzqqxx Unknown', 'Workboat', 'client');
+    assertEqual([missing.severity, missing.canonicalName], [SEVERITY.critical, undefined], 'a value with no match is still an alert');
+});
+
+test('INDEX NAMES', 'resolution options carry each name\'s abbreviations', async () => {
+    const { options } = await Requests.getScheduleReferenceResolutionOptions('client', 'Austall', true);
+    assertEqual(options.find(o => o.canonicalName === 'AUSTAL USA')?.abbreviations, ['AUSTAL'], 'AUSTAL USA in the full list');
+    assertEqual(options.find(o => o.canonicalName === 'TECHCORP')?.abbreviations, [], 'a name without abbreviations');
+});
+
+test('INDEX NAMES', 'adding an abbreviation refuses one already in the index, and a new one is shown', async () => {
+    const taken = await Requests.appendScheduleReferenceAbbreviation('client', 'TECHCORP', 'austal');
+    assertEqual([taken.applied, taken.conflict], [false, { field: 'abbreviation', value: 'austal', existingName: 'AUSTAL USA' }], 'another name\'s abbreviation');
+    const name = await Requests.appendScheduleReferenceAbbreviation('client', 'TECHCORP', 'AUSTAL USA');
+    assertEqual([name.applied, name.conflict?.existingName], [false, 'AUSTAL USA'], 'another name');
+    const added = await Requests.appendScheduleReferenceAbbreviation('client', 'TECHCORP', 'TCORP');
+    assertEqual([added.applied, added.abbreviations], [true, 'TCORP'], 'a new abbreviation');
+    const state = await _scheduleNameState('Tcorp', 'Workboat', 'client');
+    assertEqual([state.canonicalName, state.status, state.matchedAbbreviation, state.abbreviations], ['TECHCORP', 'abbreviation', 'TCORP', ['TCORP']], 'the schedule names it through the new abbreviation');
+});
+
+// GetTopFuzzyMatch's costs: a look-alike character (O/0) 0.5, a keyboard neighbour 0.7, other changes
+// 1, summed as fractions (a whole-number table once rounded them to 0, so near-miss letters were
+// free). Clients take 2, shows 2.5; names under 6 characters match a look-alike only (under 0.6).
+// Fixtures: the show AAOS; the client TECHCORP (R/T, W/E and I/O are keyboard neighbours).
+test('INDEX NAMES', 'fuzzy costs: look-alikes 0.5, keyboard neighbours 0.7, and they add up', async () => {
+    assertEqual(await ProductionUtils.resolveIndexName('show', 'AA0S', true), 'AAOS', 'a short name: one look-alike (0 for O)');
+    assertEqual(await ProductionUtils.resolveIndexName('show', 'AAOD', true), 'AAOD', 'a short name: a keyboard neighbour (D for S) is another name');
+    assertEqual(await ProductionUtils.resolveIndexName('client', 'RWCHCORP', true), 'TECHCORP', 'two keyboard neighbours: 1.4, under 2');
+    assertEqual(await ProductionUtils.resolveIndexName('client', 'RWCHCIRP', true), 'RWCHCIRP', 'three: 2.1, not rounded down to 0');
+    assertEqual(await ProductionUtils.resolveIndexName('show', 'AA0S', false), 'AA0S', 'strict names never fuzzy-match');
+});
+
+// A fuzzy match keeps every word of 1-3 characters: those tell shows apart. Fixtures (CACHE/Shows):
+// STAGE A, STAGE B and STAGE C; SHOPTALK FALL (abbreviation SHOPTALK F); EPIC UGM; ETAIL EAST;
+// BECKERS HIT; HITEC; BECKERS HOSPITAL REVIEW.
+test('INDEX NAMES', 'a fuzzy match never changes, adds or drops a word of 1-3 characters', async () => {
+    const show = (value) => ProductionUtils.resolveIndexName('show', value, true);
+    assertEqual([await show('STAGE D'), await show('STAGE E')], ['STAGE D', 'STAGE E'], 'not STAGE C (a keyboard neighbour, a look-alike)');
+    assertEqual(await show('SHOPTALK EU'), 'SHOPTALK EU', 'not SHOPTALK FALL through SHOPTALK F');
+    assertEqual(await show('EPIC YGM'), 'EPIC YGM', 'a 3-letter word changed');
+    assertEqual([await show('ETAIL EAT'), await show('BECKERS HIT 2')], ['ETAIL EAT', 'BECKERS HIT 2'], 'a short word lengthened, a short word dropped');
+    assertEqual([await show('HITECH'), await show('Beckers Hospital Reveiw')], ['HITEC', 'BECKERS HOSPITAL REVIEW'], 'typos in longer words still match');
+});
+
+// The abbreviation manager's index read and remove (after the test before, TECHCORP has TCORP)
+test('INDEX NAMES', 'the index lists names with abbreviations; removing one stops it naming the value', async () => {
+    const clients = await Requests.getScheduleReferenceIndex('client');
+    assertEqual(clients.find(e => e.name === 'AUSTAL USA'), { name: 'AUSTAL USA', abbreviations: ['AUSTAL'] }, 'a name with its abbreviation');
+    assertEqual((await Requests.getScheduleReferenceIndex('show')).some(e => e.name === 'BECKERS HOSPITAL REVIEW'), true, 'the show index');
+    assertEqual(await Requests.removeScheduleReferenceAbbreviation('client', 'TECHCORP', 'BOGUS'), { applied: false, abbreviations: 'TCORP' }, 'an abbreviation the name lacks');
+    assertEqual(await Requests.removeScheduleReferenceAbbreviation('client', 'TECHCORP', 'tcorp'), { applied: true, abbreviations: '' }, 'removed, matched as names match');
+    assertEqual(clients.length, (await Requests.getScheduleReferenceIndex('client')).length, 'the name stays');
+    assertEqual((await _scheduleNameState('Tcorp', 'Workboat', 'client'))?.severity, SEVERITY.critical, 'Tcorp is missing again (a short name matches a look-alike character only)');
+});
+
+// Regression: the schedule's index check had its own fuzzy match, without the short-name rule, so
+// the show CAALA (Steno CAALA 2025) passed as the index's AAOS while its identifier kept CAALA. The
+// check now resolves as identifiers do; pack list title parts resolve strictly, as titles match.
+test('INDEX NAMES', 'the index check agrees with the identifier; title parts match exactly', async () => {
+    assertEqual(await Requests.computeIdentifier('CAALA', 'Steno', '2025'), 'STENO 2025 CAALA', 'the identifier keeps CAALA');
+    const caala = await _scheduleNameState('Steno', 'CAALA', 'show');
+    assertEqual([caala?.severity, caala?.rawValue], [SEVERITY.critical, 'CAALA'], 'so the schedule shows it missing');
+    assertEqual(await ProductionUtils.checkReferenceNameState('Techcorpp', 'client'), null, 'a schedule value: the closest name');
+    assertEqual((await ProductionUtils.checkReferenceNameState('Techcorpp', 'client', null, false))?.severity, SEVERITY.critical, 'a title part: exact names only');
+});
+
 // ── Group 29: Locking Convenience Wrappers ────────────────────────────────────
 // getPacklistLock and getInventoryLock are thin wrappers over getSheetLock with
 // the spreadsheet name pre-filled. FakeGoogle has locks for both.
