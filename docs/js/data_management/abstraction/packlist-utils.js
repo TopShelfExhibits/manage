@@ -583,7 +583,8 @@ class packListUtils_uncached {
      * @returns {Promise<Object|null>} Comparison result with score and descriptions, or null if no comparison possible.
      *   A variant line (CAB-004b) compares with its variant's description (parseItemVariants) and
      *   carries `variant`; a variant the inventory description doesn't declare returns `undeclared: true`.
-     *   Other lines compare with the base description, without the variant lines.
+     *   Other lines compare with the base description, without the variant lines. suggestedDescription
+     *   is the line written from inventory: "(qty) ITEM inventory text", the variant kept.
      */
     static async checkDescriptionMatch(deps, itemNumber, description) {
         if (!itemNumber || !description) {
@@ -629,7 +630,8 @@ class packListUtils_uncached {
                 inventoryFound: true,
                 score: matchScore,
                 packlistDescription: cleanPacklistDesc,
-                inventoryDescription: cleanInventoryDesc
+                inventoryDescription: cleanInventoryDesc,
+                suggestedDescription: `(${packlistExtracted.quantity}) ${variant || itemNumber} ${cleanInventoryDesc}`
             };
 
         } catch (error) {
@@ -652,7 +654,7 @@ class packListUtils_uncached {
      * @returns {Promise<Object|null>} null when the item number (as written, so a variant counts)
      *   didn't change, the text names no item, the item is a description-only tab's (its lines carry
      *   no item number), the variant is undeclared, or the text already matches inventory. Else
-     *   { from, to, description (the line to offer: "(qty) ITEM inventory text"),
+     *   { from, to, suggestedDescription (the line to offer, checkDescriptionMatch's),
      *   packlistDescription, inventoryDescription (both without quantity and item number),
      *   textEdited (the rest of the text changed too) }
      */
@@ -673,7 +675,7 @@ class packListUtils_uncached {
         return {
             from,
             to,
-            description: `(${current.quantity}) ${to} ${match.inventoryDescription}`,
+            suggestedDescription: match.suggestedDescription,
             packlistDescription: match.packlistDescription,
             inventoryDescription: match.inventoryDescription,
             textEdited: !!previous && previous.description !== current.description

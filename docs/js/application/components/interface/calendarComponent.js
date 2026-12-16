@@ -6,7 +6,7 @@ import { matchRows } from '../../utils/views/searchMatch.js';
 import { searchTiers } from '../../utils/views/resolveView.js';
 import { ContentHeaderComponent } from './contentHeaderComponent.js';
 import { CellRenderer, DecorationCards } from './cells.js';
-import { placeDecorations, cardsReplaceValue } from '../../utils/views/decorations.js';
+import { placeDecorations } from '../../utils/views/decorations.js';
 import { colorFor, rowColorFor } from '../../utils/views/viewColor.js';
 import { statusColor } from '../../utils/severity.js';
 
@@ -419,10 +419,6 @@ export const CalendarComponent = {
         inlineCards(row, colKey) {
             return this.rowDecorMap.get(row)?.byKey.get(colKey) || [];
         },
-        // The key's cards stand in for its value (cardsReplaceValue)
-        valueReplaced(row, colKey) {
-            return cardsReplaceValue(this.inlineCards(row, colKey));
-        },
         endCards(row) {
             return this.rowDecorMap.get(row)?.rowLevel || [];
         },
@@ -587,7 +583,7 @@ export const CalendarComponent = {
                                 <span v-for="(line, li) in chipLines" :key="li" :class="li === 0 ? 'chip-first-row' : 'chip-second-row'">
                                     <template v-for="(col, colIdx) in line" :key="col.key">
                                         <span v-if="colIdx > 0" class="chip-sep"> | </span>
-                                        <span v-if="!valueReplaced(seg.row, col.key)" :class="['chip-val', valueColorClass(seg.row, col)]"><CellRenderer :row="seg.row" :field="col" renderer="calendar" density="compact" :highlight="highlightValue" :theme="theme" :search-term="search.searchKey.value" :cell-slot="$slots.cell" :row-action="col.cell === 'action' ? rowActionFor(seg.row) : null" /></span>
+                                        <span v-if="!rowDecorMap.get(seg.row)?.replaced.has(col.key)" :class="['chip-val', valueColorClass(seg.row, col)]"><CellRenderer :row="seg.row" :field="col" renderer="calendar" density="compact" :highlight="highlightValue" :theme="theme" :search-term="search.searchKey.value" :cell-slot="$slots.cell" :row-action="col.cell === 'action' ? rowActionFor(seg.row) : null" /></span>
                                         <DecorationCards :cards="inlineCards(seg.row, col.key)" :inline="true" />
                                     </template>
                                 </span>

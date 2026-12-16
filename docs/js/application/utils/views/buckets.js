@@ -14,7 +14,7 @@
  * `until` names a second date field: a row then lasts from its `by` date to that one and falls in
  * every bucket between (a stock level held until the next change, a show out from ship to return).
  */
-import { parseDate, toISODateString } from '../../../data_management/utils/helpers.js';
+import { parseDate, toISODateString, offsetToISO } from '../../../data_management/utils/helpers.js';
 
 export const BUCKET_UNITS = ['day', 'month', 'year'];
 
@@ -42,9 +42,7 @@ function nextKey(key, unit) {
         const [y, m] = key.split('-').map(Number);
         return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
     }
-    const day = new Date(`${key}T00:00:00Z`);
-    day.setUTCDate(day.getUTCDate() + 1);
-    return day.toISOString().slice(0, 10);
+    return offsetToISO(1, key);
 }
 
 /**

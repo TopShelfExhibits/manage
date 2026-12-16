@@ -320,14 +320,12 @@ export const InventoryProposalTable = {
         async handleCellEdit(rowIdx, key, value) {
             const row = this.tableStore?.data[rowIdx];
             if (!key || !row) return;
-            const previous = row[key];
-            await this.editWithLock(() => { row[key] = value; }, () => { row[key] = previous; });
+            await this.editWithLock(() => { row[key] = value; });
         },
         isMarkedForDeletion,
         // Mark an item for removal from the proposal, or unmark it; saving removes the marked items
         async toggleRemoval(row) {
-            const toggle = () => this.tableStore.toggleRowDeletion(row);
-            await this.editWithLock(toggle, toggle, { action: 'remove items', undo: 'deletion' });
+            await this.editWithLock(() => this.tableStore.toggleRowDeletion(row), { action: 'remove items', undo: 'deletion' });
         },
         // New Item: pick an inventory item to add to the proposal
         handleAddItem() {
@@ -352,7 +350,7 @@ export const InventoryProposalTable = {
             }
             const store = this.tableStore;
             const row = ProposalUtils.toTableRow({ category: item.tab, itemNumber: item.itemNumber, changes: [] }, item);
-            await this.editWithLock(() => store.addRow(row), () => store.data.splice(store.indexOfRow(row), 1), { action: 'add items', undo: 'add-row' });
+            await this.editWithLock(() => store.addRow(row), { action: 'add items', undo: 'add-row' });
         },
         async handleSave() {
             await this.tableStore.save('Saving proposal...');

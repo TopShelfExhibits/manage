@@ -27,7 +27,7 @@ One user edits a sheet tab at a time. The lock is taken behind the first edit an
 
 - **One gate.** `allowEdit` is edit access, a checked and free lock, and no `editBlocked`. It drives the table's edit mode and the page's edit buttons. `editBanner` says why the page is read-only (view only, locked by someone, open on another device); pages add it to their banners.
 
-- **Edit through `editWithLock(apply, revert, { action, undo })`.** It records the undo step, applies the change at once and takes the lock in the background. If someone else holds the lock it reverts, drops the undo step and, with `action`, says who holds it. Never wait on `acquireLockForEdit()` before an edit.
+- **Edit through `editWithLock(apply, { action, undo })`.** It records the undo step, applies the change at once and takes the lock in the background. If someone else holds the lock it puts back every unsaved edit (the store's loaded rows: without the lock none could be saved), drops the undo step and, with `action`, says who holds it. Never wait on `acquireLockForEdit()` before an edit.
 - **Devices.** A lock names the browser profile that holds it (`getDeviceId`, kept in localStorage). The same user on another device sees a "Claim this device" banner (`lockedBySelf`, `claimLock`) instead of a silent takeover, since that session may have unsaved edits.
 - **On open**, `checkLockStatus` shows another user's lock at once, and releases this user's own stale lock once the store has loaded and holds no edits.
 - **During an outage** a lock request with no answer keeps the edit and asks again once connected.

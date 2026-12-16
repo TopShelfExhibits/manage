@@ -271,7 +271,7 @@ export const editLockMixin = {
         /**
          * Acquires or releases the lock as isDirty changes: dirty takes it (when the user may edit),
          * clean releases it. When it can't be had and edits are still in the store, they are
-         * dropped (edits made through editWithLock revert themselves).
+         * dropped (editWithLock drops them itself when its own lock request is refused).
          */
         async handleLockState(isDirty) {
             if (!this.lockCheckComplete || this.lockingInProgress || this.lockedByOther) return;
@@ -351,10 +351,11 @@ export const editLockMixin = {
 
         /**
          * An optimistic edit: apply() changes the store at once and the lock is taken behind it,
-         * so an edit never waits on the lock. If the lock can't be had, revert() undoes the change.
+         * so an edit never waits on the lock. If the lock can't be had, every unsaved edit is put
+         * back (the store returns to its loaded rows), as a refused lock does for the page
+         * (handleLockState): without the lock none of them could be saved.
          * Offer edits only while allowEdit.
          * @param {Function} apply - Makes the edit
-         * @param {Function} revert - Undoes it
          * @param {Object} [options]
          * @param {string} [options.action] - What the edit does ("delete"): a refused edit then tells
          *   the user who holds the lock (cell edits leave it out; the edit banner says so)
@@ -362,17 +363,16 @@ export const editLockMixin = {
          *   for undo first, and the step is dropped again if the edit is reverted
          * @returns {Promise<boolean>} whether the edit stands
          */
-        async editWithLock(apply, revert, { action = null, undo = null } = {}) {
-            const rows = this.activeStore?.data;
+        async editWithLock(apply, { action = null, undo = null } = {}) {
+            const store = this.activeStore;
+            const rows = store?.data;
             const routeKey = undo && rows ? this.appContext?.currentPath?.split('?')[0] : null;
             if (routeKey) undoRegistry.capture(rows, routeKey, { type: undo });
             apply();
-            const held = await this.acquireLockForEdit();
-            if (held) return true;
-            // No answer: the edit stands, and the lock is asked for again on reconnecting. A blocked
-            // change to cached data: the edit stands unsaved, and saving waits for the refresh
-            if (held === null) return true;
-            revert();
+            // null: no answer (the edit stands, and the lock is asked for again on reconnecting), or
+            // a blocked change to cached data (the edit stands unsaved; saving waits for the refresh)
+            if (await this.acquireLockForEdit() !== false) return true;
+            store?.setData(store.originalData);
             if (routeKey) undoRegistry.discardLastSnapshotIfUnchanged(rows, routeKey);
             if (action) {
                 this.$modal.alert(`Cannot ${action}: ${this.lockKey} is locked for editing by ${this.lockOwner ? this.lockOwnerDisplay : 'another user'}.`, 'Locked');

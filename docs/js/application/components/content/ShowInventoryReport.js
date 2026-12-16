@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, toISODateString, todayISOString, offsetToISO, getAutoColorClass } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, todayISOString, offsetToISO, getAutoColorClass } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 
@@ -288,12 +288,7 @@ export const ShowInventoryReport = {
         },
 
         async handleRefresh() {
-            invalidateCache([
-                { namespace: 'database', methodName: 'getData', args: ['PROD_SCHED','Production Schedule'] }, // Ensure schedule data is fresh, but don't refresh client and show ref data
-                { namespace: 'database', methodName: 'getData', args: ['INVENTORY'] },
-                { namespace: 'database', methodName: 'getData', args: ['PACK_LISTS'] },
-                { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
-            ], true);
+            invalidateCache(QUANTITY_SOURCES, true);
         },
 
         navigateToItemPage(row) {

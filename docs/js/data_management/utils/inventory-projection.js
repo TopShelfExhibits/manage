@@ -54,6 +54,7 @@
  * The report lists each item that runs short once (itemShortages): the first month it does, and the
  * most it falls short by from then on.
  */
+import { offsetToISO } from './helpers.js';
 
 /** Preference rows (CACHE/Preferences, page reports/inventory-projection) and their defaults */
 export const PROJECTION_SETTINGS = Object.freeze({
@@ -110,13 +111,6 @@ export function shiftYears(isoDate, years) {
     return `${year}${rest}`;
 }
 
-/** The ISO date after an ISO date */
-function nextDay(isoDate) {
-    const date = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + 1);
-    return date.toISOString().slice(0, 10);
-}
-
 const round1 = (n) => Math.round(n * 10) / 10;
 const round3 = (n) => Math.round(n * 1000) / 1000;
 
@@ -134,7 +128,8 @@ export function peakByMonth(uses, months, from = null) {
     const events = [];
     for (const { start, end, qty } of uses || []) {
         if (!(qty > 0) || !start) continue;
-        events.push([start, qty], [nextDay(end && end >= start ? end : start), -qty]);
+        // The use ends the day after its last day
+        events.push([start, qty], [offsetToISO(1, (end && end >= start ? end : start).slice(0, 10)), -qty]);
     }
     events.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     const peaks = {};

@@ -410,7 +410,9 @@ export const DashboardRegistry = Vue.reactive({
      * Internal save implementation that updates originalData without reloading
      */
     async _performSave() {
-        if (!this.store) return;
+        // Signed out since the save was scheduled (another tab signed out): no account to save to
+        const email = authState.user?.email;
+        if (!this.store || !email) return;
 
         this.isSaving = true;
         this.store.setLoading(true, 'Saving dashboard...');
@@ -419,11 +421,7 @@ export const DashboardRegistry = Vue.reactive({
         try {
             // Save current data to user storage
             const dataToSave = JSON.parse(JSON.stringify(this.store.data));
-            await Requests.storeUserData(
-                dataToSave,
-                authState.user.email,
-                'dashboard_containers'
-            );
+            await Requests.storeUserData(dataToSave, email, 'dashboard_containers');
 
             // Update originalData to match current data (split-data pattern)
             // This makes the store "clean" without reloading from server

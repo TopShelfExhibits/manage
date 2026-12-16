@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, toISODateString, todayISOString, offsetToISO, ProposalUtils } from '../../index.js';
+import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, todayISOString, offsetToISO, ProposalUtils } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 import { getProposalsStore } from '../../utils/inventoryProposals.js';
@@ -81,7 +81,7 @@ export const InventoryItemReport = {
     components: { DataView, ButtonBar, ScheduleFilterSelect, InventoryCategoryFilter, ProposalSelect },
     inject: ['$modal', 'appContext'],
     props: {
-        containerPath: { type: String, default: '' },
+        containerPath: { type: String, default: 'reports/item-shortages' },
         navigateToPath: Function
     },
     data() {
@@ -116,7 +116,7 @@ export const InventoryItemReport = {
         },
 
         proposal() {
-            return selectedProposal(this.containerPath || 'reports/item-shortages', this.appContext?.currentPath);
+            return selectedProposal(this.containerPath, this.appContext?.currentPath);
         },
 
         // The selected proposal's quantity changes, by inventory tab and item number; null without one
@@ -261,7 +261,7 @@ export const InventoryItemReport = {
 
         emptyMessage() {
             const params = NavigationRegistry.getParametersForContainer(
-                this.containerPath || 'reports/item-shortages',
+                this.containerPath,
                 this.appContext?.currentPath
             );
             const hasSearchParams = params && (params.dateFilters || params.textFilters || params.dateFilter);
@@ -287,11 +287,11 @@ export const InventoryItemReport = {
                 
                 // Get params for both paths
                 const newParams = NavigationRegistry.getParametersForContainer(
-                    this.containerPath || 'reports/item-shortages',
+                    this.containerPath,
                     newPath
                 );
                 const oldParams = NavigationRegistry.getParametersForContainer(
-                    this.containerPath || 'reports/item-shortages',
+                    this.containerPath,
                     oldPath
                 );
                 
@@ -399,14 +399,7 @@ export const InventoryItemReport = {
         },
 
         async handleRefresh() {
-            // By prefix: every tab's read, and the tab lists (the report looks items and shows up by tab)
-            invalidateCache([
-                { namespace: 'database', methodName: 'getData', args: ['PROD_SCHED', 'Production Schedule'] },
-                { namespace: 'database', methodName: 'getData', args: ['INVENTORY'] },
-                { namespace: 'database', methodName: 'getData', args: ['PACK_LISTS'] },
-                { namespace: 'database', methodName: 'getTabs', args: ['INVENTORY'] },
-                { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
-            ], true);
+            invalidateCache(QUANTITY_SOURCES, true);
             this.reportStore = null;
             this.initializeReportStore();
         },
@@ -446,7 +439,7 @@ export const InventoryItemReport = {
         },
 
         updateURL(threshold) {
-            const cleanPath = (this.containerPath || 'reports/item-shortages').split('?')[0];
+            const cleanPath = this.containerPath.split('?')[0];
             const isOnDashboard = this.appContext?.currentPath?.split('?')[0].split('/')[0] === 'dashboard';
             
             // Build new path with qtyFilter parameter
@@ -471,7 +464,7 @@ export const InventoryItemReport = {
 
         syncWithURL() {
             const params = NavigationRegistry.getParametersForContainer(
-                this.containerPath || 'reports/item-shortages',
+                this.containerPath,
                 this.appContext?.currentPath
             );
             
@@ -487,7 +480,7 @@ export const InventoryItemReport = {
     },
     mounted() {
         const params = NavigationRegistry.getParametersForContainer(
-            this.containerPath || 'reports/item-shortages',
+            this.containerPath,
             this.appContext?.currentPath
         );
         //console.log('[InventoryItemReport] Initial URL parameters:', params);
@@ -508,7 +501,7 @@ export const InventoryItemReport = {
                 :rows="tableData"
                 :registry="ITEM_REPORT_VIEWS"
                 :patches="viewPatches"
-                :container-path="containerPath || 'reports/item-shortages'"
+                :container-path="containerPath"
                 :navigate-to-path="navigateToPath"
                 :action="reportAction"
                 :hide-group-members="false"
@@ -525,20 +518,20 @@ export const InventoryItemReport = {
                 <template #header-area>
                     <ButtonBar>
                         <ScheduleFilterSelect
-                            :container-path="containerPath || 'reports/item-shortages'"
+                            :container-path="containerPath"
                             :navigate-to-path="navigateToPath"
                             :show-advanced-button="true"
                             :default-search="null"
                             @search-selected="handleSearchSelected"
                         />
                         <InventoryCategoryFilter
-                            :container-path="containerPath || 'reports/item-shortages'"
+                            :container-path="containerPath"
                             :navigate-to-path="navigateToPath"
                             @category-selected="handleCategorySelected"
                         />
                         <input type="number" :title="'Show items with less than ' + qtyFilter + ' remaining'" :value="qtyFilter" @change="handleMinThresholdChange" style="width:60px" />
                         <ProposalSelect
-                            :container-path="containerPath || 'reports/item-shortages'"
+                            :container-path="containerPath"
                             :navigate-to-path="navigateToPath"
                         />
                     </ButtonBar>

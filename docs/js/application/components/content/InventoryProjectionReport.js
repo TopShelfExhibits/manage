@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, readRowMetadata, Requests, getReactiveStore, InventoryCategoryFilter, invalidateCache, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails } from '../../index.js';
+import { html, DataView, ButtonBar, readRowMetadata, Requests, getReactiveStore, InventoryCategoryFilter, invalidateCache, QUANTITY_SOURCES, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails } from '../../index.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 import { ProposalSelect, selectedProposal } from '../interface/proposalSelect.js';
 
@@ -262,14 +262,7 @@ export const InventoryProjectionReport = {
             this.$modal.custom(InventoryProjectionDetails, { category: this.category, size: 'page' }, `${this.category}: projection details`);
         },
         handleRefresh() {
-            // By prefix: every tab's read, and the tab lists (the projection looks items and shows up by tab)
-            invalidateCache([
-                { namespace: 'database', methodName: 'getData', args: ['PROD_SCHED', 'Production Schedule'] },
-                { namespace: 'database', methodName: 'getData', args: ['INVENTORY'] },
-                { namespace: 'database', methodName: 'getData', args: ['PACK_LISTS'] },
-                { namespace: 'database', methodName: 'getTabs', args: ['INVENTORY'] },
-                { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
-            ], true);
+            invalidateCache(QUANTITY_SOURCES, true);
         }
     },
     template: html`

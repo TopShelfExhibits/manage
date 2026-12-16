@@ -32,6 +32,7 @@
  *   hours.
  */
 import { projectMeasure, monthOf } from './inventory-projection.js';
+import { offsetToISO } from './helpers.js';
 
 /** The work categories, with the preference ID part, default hours (small, large booth), whether
  *  the category counts in the total control, and the schedule checkbox marking it done (none for
@@ -127,9 +128,7 @@ export function workHours(category, sqft, { smallSqft, largeSqft }) {
  */
 export function workDay(show, offsetDays) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(show.ship || '')) return null;
-    const day = new Date(`${show.ship.slice(0, 10)}T00:00:00Z`);
-    day.setUTCDate(day.getUTCDate() - (offsetDays || 0));
-    return day.toISOString().slice(0, 10);
+    return offsetToISO(-(offsetDays || 0), show.ship.slice(0, 10));
 }
 
 /**

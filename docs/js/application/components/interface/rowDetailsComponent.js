@@ -1,6 +1,6 @@
 import { html } from '../../utils/template-helpers.js';
 import { hasDisplayValue } from '../../utils/views/fieldFormat.js';
-import { placeDecorations, cardsReplaceValue } from '../../utils/views/decorations.js';
+import { placeDecorations } from '../../utils/views/decorations.js';
 import { CellRenderer, DecorationCards } from './cells.js';
 
 /**
@@ -18,7 +18,7 @@ export const RowDetailsComponent = {
         fields: { type: Array, default: () => [] },
         highlight: { type: Function, default: null },
         skipEmpty: { type: Boolean, default: false },
-        decorationsByKey: { type: Object, default: null }, // Map<key, Card[]>
+        placed: { type: Object, default: null }, // placeDecorations: { byKey, replaced }
         cellSlot: { type: Function, default: null },
         searchTerm: { type: String, default: '' },
         theme: { type: String, default: '' },
@@ -30,19 +30,13 @@ export const RowDetailsComponent = {
             return this.fields.filter(f => f.cell || hasDisplayValue(this.row[f.key]));
         }
     },
-    methods: {
-        cardsFor(key) {
-            return this.decorationsByKey?.get?.(key) || [];
-        },
-        cardsReplaceValue
-    },
     template: html`
         <div v-if="gridFields.length > 0" class="details-grid">
             <div v-for="field in gridFields" :key="field.key" class="detail-item">
                 <label>{{ field.label ?? field.key }}{{ withColon ? ':' : '' }}</label>
                 <span>
                     <CellRenderer
-                        v-if="!cardsReplaceValue(cardsFor(field.key))"
+                        v-if="!placed?.replaced.has(field.key)"
                         :row="row"
                         :field="field"
                         renderer="details"
@@ -52,7 +46,7 @@ export const RowDetailsComponent = {
                         :theme="theme"
                         :cell-slot="cellSlot"
                     />
-                    <DecorationCards :cards="cardsFor(field.key)" :inline="true" />
+                    <DecorationCards :cards="placed?.byKey.get(field.key) || []" :inline="true" />
                 </span>
             </div>
         </div>
@@ -109,7 +103,7 @@ export const RowDetailsModal = {
             :row="row"
             :fields="fields"
             :skip-empty="true"
-            :decorations-by-key="placed.byKey"
+            :placed="placed"
             :cell-slot="cellSlot"
             :search-term="searchTerm"
             :highlight="highlight"

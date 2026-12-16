@@ -1,5 +1,5 @@
 import { html, DataView, Requests, getReactiveStore, NavigationRegistry, canEdit } from '../../index.js';
-import { IndexResolutionComponent, indexConflictMessage } from '../interface/IndexResolutionModal.js';
+import { applyIndexOption, openIndexResolutionModal } from '../interface/IndexResolutionModal.js';
 
 /**
  * Keyword used in NameOverrides table to indicate "ignore forever" (permanently suppress alerts).
@@ -96,33 +96,10 @@ export const IndexMismatchReport = {
             }
         },
         async saveResolutions() {
-            const rowsWithResolutions = this.reportStore.data.filter(row => row.AppData?.pendingResolutions?.length > 0);
-            if (!rowsWithResolutions.length) return true;
-
-            for (const row of rowsWithResolutions) {
-                const options = row.AppData.pendingResolutions || [];
-                for (const option of options) {
-                    try {
-                        if (option.actionType === 'add-new') {
-                            await Requests.addScheduleReferenceName(row.referenceType, option.canonicalName);
-                        } else if (option.actionType === 'add-abbreviation') {
-                            const result = await Requests.appendScheduleReferenceAbbreviation(row.referenceType, option.canonicalName, option.abbreviation);
-                            if (!result?.applied) throw new Error(indexConflictMessage(result, option.abbreviation));
-                        } else if (option.actionType === 'add-custom') {
-                            const result = await Requests.addCustomScheduleReferenceEntry(row.referenceType, option.canonicalName, option.abbreviation);
-                            if (!result?.applied) {
-                                // If name conflicts, add as abbreviation to the existing entry instead
-                                const appended = result?.conflict?.field === 'name' && result?.conflict?.existingName
-                                    ? await Requests.appendScheduleReferenceAbbreviation(row.referenceType, result.conflict.existingName, option.abbreviation)
-                                    : result;
-                                if (!appended?.applied) throw new Error(indexConflictMessage(appended, option.canonicalName));
-                            }
-                        } else if (option.actionType === 'add-override-link' || option.actionType === 'add-override-ignore') {
-                            await Requests.addNameOverride(option.scheduleId || '', option.packlistId || '');
-                        }
-                    } catch (error) {
-                        throw new Error(`Failed to apply resolution for "${row.rawValue}": ${error.message}`);
-                    }
+            for (const row of this.reportStore.data) {
+                for (const option of row.AppData?.pendingResolutions || []) {
+                    const result = await applyIndexOption(row.referenceType, option).catch(error => ({ applied: false, message: error.message }));
+                    if (!result.applied) throw new Error(`Failed to apply resolution for "${row.rawValue}": ${result.message || 'not applied'}`);
                 }
             }
 
@@ -132,95 +109,44 @@ export const IndexMismatchReport = {
             return true;
         },
         initializeStore() {
-            const self = this;
             this.reportStore = getReactiveStore(
                 Requests.getIndexMismatches,
-                async () => await self.saveResolutions(),
+                async () => await this.saveResolutions(),
                 [],
                 [],
                 true
             );
         },
-        async openResolutionModal(row, includeAllCandidates = false) {
-            try {
-                const resolutionData = await Requests.getScheduleReferenceResolutionOptions(
-                    row.referenceType,
-                    row.rawValue,
-                    includeAllCandidates
+        // A pick waits for Save (saveResolutions): the row's pending resolutions, listed in Resolution
+        openResolutionModal(row) {
+            const addPending = (resolution) => {
+                const originalRow = this.reportStore.data.find(
+                    r => r.rawValue === row.rawValue && r.referenceType === row.referenceType
                 );
-                const options = resolutionData?.options || [];
-                if (options.length === 0) {
-                    this.$modal.alert('No resolution options available for this value.', 'Missing');
-                    return;
-                }
-                const modalTitle = includeAllCandidates
-                    ? `Select ${row.referenceType}`
-                    : `${row.referenceType === 'show' ? 'Show' : 'Client'} Missing`;
-                const issue = { referenceType: row.referenceType, rawValue: row.rawValue };
-                const self = this;
-                this.$modal.custom(IndexResolutionComponent, {
-                    issue,
-                    options,
-                    includeAllCandidates,
-                    showDescription: false,
-                    sources: row.sources || [],
-                    onFetchOverrideTargets: (sourceType) => Requests.getOverrideTargets(sourceType),
-                    onAddOverride: async (scheduleId, packlistId) => {
-                        const originalRow = self.reportStore.data.find(
-                            r => r.rawValue === row.rawValue && r.referenceType === row.referenceType
-                        );
-                        if (!originalRow) return { applied: false };
-
-                        const isIgnore = scheduleId === IGNORE_KEYWORD || packlistId === IGNORE_KEYWORD;
-                        const ignoredIdentifier = isIgnore ? (scheduleId === IGNORE_KEYWORD ? packlistId : scheduleId) : '';
-                        const label = isIgnore
-                            ? `ignore failure to resolve "${ignoredIdentifier}"`
-                            : `link "${scheduleId}" to "${packlistId}"`;
-
-                        if (!originalRow.AppData) originalRow.AppData = {};
-                        if (!originalRow.AppData.pendingResolutions) originalRow.AppData.pendingResolutions = [];
-
-                        originalRow.AppData.pendingResolutions.push({
-                            actionType: isIgnore ? 'add-override-ignore' : 'add-override-link',
-                            scheduleId: scheduleId || '',
-                            packlistId: packlistId || '',
-                            label
-                        });
-
-                        // Update resolution display as joined string
-                        originalRow.resolution = originalRow.AppData.pendingResolutions.map(r => r.label).join('\n');
-                        return { applied: true };
-                    },
-                    onSelectOption: async (option) => {
-                        if (option.actionType === 'browse-all') {
-                            await self.openResolutionModal(row, true);
-                            return { applied: false, browsedAll: true };
-                        }
-                        // Find the original row in reportStore.data and write resolution directly
-                        const originalRow = self.reportStore.data.find(
-                            r => r.rawValue === row.rawValue && r.referenceType === row.referenceType
-                        );
-                        if (originalRow) {
-                            if (!originalRow.AppData) originalRow.AppData = {};
-                            if (!originalRow.AppData.pendingResolutions) originalRow.AppData.pendingResolutions = [];
-
-                            originalRow.AppData.pendingResolutions.push({
-                                ...option,
-                                label: option.label
-                            });
-
-                            // Update resolution display as joined string
-                            originalRow.resolution = originalRow.AppData.pendingResolutions.map(r => r.label).join('\n');
-                        }
-                        return { applied: true };
-                    },
-                    modalClass: 'hamburger-menu'
-                }, modalTitle);
-            } catch (error) {
-                console.error('[IndexMismatchReport] Failed to open resolution modal:', error);
-                this.$modal.error(`Failed to load resolution options: ${error.message}`, 'Resolution Error');
-            }
-        },
+                if (!originalRow) return { applied: false };
+                if (!originalRow.AppData) originalRow.AppData = {};
+                (originalRow.AppData.pendingResolutions ||= []).push(resolution);
+                originalRow.resolution = originalRow.AppData.pendingResolutions.map(r => r.label).join('\n');
+                return { applied: true };
+            };
+            return openIndexResolutionModal(this.$modal, {
+                referenceType: row.referenceType,
+                rawValue: row.rawValue,
+                showDescription: false,
+                sources: row.sources || [],
+                onAddOverride: async (scheduleId, packlistId) => {
+                    const isIgnore = scheduleId === IGNORE_KEYWORD || packlistId === IGNORE_KEYWORD;
+                    const ignoredIdentifier = isIgnore ? (scheduleId === IGNORE_KEYWORD ? packlistId : scheduleId) : '';
+                    return addPending({
+                        actionType: isIgnore ? 'add-override-ignore' : 'add-override-link',
+                        scheduleId: scheduleId || '',
+                        packlistId: packlistId || '',
+                        label: isIgnore ? `ignore failure to resolve "${ignoredIdentifier}"` : `link "${scheduleId}" to "${packlistId}"`
+                    });
+                },
+                onSelectOption: async (option) => addPending({ ...option })
+            });
+        }
     },
     mounted() {
         this.initializeStore();

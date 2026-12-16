@@ -12,12 +12,16 @@
  * @param {string[]} decorationKeys    keys the page decorates
  * @param {Object} row
  * @param {Set<string>|string[]} displayedKeys
- * @returns {{ byKey: Map<string, Object[]>, rowLevel: Object[] }}
+ * @returns {{ byKey: Map<string, Object[]>, rowLevel: Object[], replaced: Set<string> }} replaced: the
+ *   displayed keys whose cards stand in for the value (a card with replacesValue, such as the
+ *   schedule's canonical index name). Renderers draw those cards without the value; an editable cell
+ *   keeps its editor. Search still reads the value.
  */
 export function placeDecorations(decorations, decorationKeys, row, displayedKeys) {
     const byKey = new Map();
     const rowLevel = [];
-    if (typeof decorations !== 'function' || !row) return { byKey, rowLevel };
+    const replaced = new Set();
+    if (typeof decorations !== 'function' || !row) return { byKey, rowLevel, replaced };
     const shown = displayedKeys instanceof Set ? displayedKeys : new Set(displayedKeys || []);
     const safe = (key) => {
         try { return decorations(row, key) || []; } catch (e) { console.warn('[views] decorations failed', e); return []; }
@@ -25,20 +29,13 @@ export function placeDecorations(decorations, decorationKeys, row, displayedKeys
     for (const key of decorationKeys || []) {
         const cards = safe(key);
         if (!cards.length) continue;
-        if (shown.has(key)) byKey.set(key, cards);
-        else rowLevel.push(...cards);
+        if (!shown.has(key)) {
+            rowLevel.push(...cards);
+            continue;
+        }
+        byKey.set(key, cards);
+        if (cards.some(card => card?.replacesValue)) replaced.add(key);
     }
     rowLevel.push(...safe(null));
-    return { byKey, rowLevel };
-}
-
-/**
- * Whether a key's cards stand in for its value: one has replacesValue (the schedule's canonical
- * index name for a value). Renderers then draw the cards without the value; an editable cell keeps
- * its editor. Search still reads the value.
- * @param {Object[]} cards
- * @returns {boolean}
- */
-export function cardsReplaceValue(cards) {
-    return Array.isArray(cards) && cards.some(card => card?.replacesValue);
+    return { byKey, rowLevel, replaced };
 }

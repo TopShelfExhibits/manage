@@ -515,8 +515,7 @@ class Requests_uncached {
             message: resolution.canonicalName,
             type: 'index-reference-resolved',
             severity: SEVERITY.note,
-            clickable: true,
-            bestMatch: resolution.canonicalName
+            clickable: true
         };
     }
 
@@ -587,8 +586,7 @@ class Requests_uncached {
      * @returns {Promise<Array<{name:string, abbreviations:string[]}>>}
      */
     static async getScheduleReferenceIndex(deps, referenceType) {
-        const refData = await deps.call(ProductionUtils.computeIdentifierReferenceData);
-        return (referenceType === 'show' ? refData.shows : refData.clients).indexData;
+        return (await deps.call(ProductionUtils.computeIdentifierReferenceData))[referenceType === 'show' ? 'show' : 'client'];
     }
 
     /**
@@ -654,7 +652,7 @@ class Requests_uncached {
      * Aggregate all client/show name mismatches from the production schedule and all
      * packlist tabs. Deduplicates records with the same rawValue + referenceType.
      * @param {Object} deps
-     * @returns {Promise<Array<{rawValue:string, referenceType:string, status:string, bestMatch:string|null, sources:Array}>>}
+     * @returns {Promise<Array<{rawValue:string, referenceType:string, sources:Array}>>}
      */
     static async getIndexMismatches(deps) {
         return await deps.call(ProductionUtils.getMissingIndexReferences);
@@ -1001,6 +999,7 @@ class Requests_uncached {
                 score: result.score,
                 packlistDescription: result.packlistDescription,
                 inventoryDescription: result.inventoryDescription,
+                suggestedDescription: result.suggestedDescription,
                 ...(result.variant ? { variant: result.variant } : {})
             };
         }
@@ -1022,14 +1021,12 @@ class Requests_uncached {
     static async suggestDescriptionUpdate(deps, previousText, text) {
         const suggestion = await deps.call(PackListUtils.suggestDescriptionUpdate, previousText || '', text || '');
         if (!suggestion) return null;
-        const { description, ...rest } = suggestion;
         return {
             type: 'item changed',
             severity: SEVERITY.attention,
             clickable: true,
             message: `Item changed to ${suggestion.to}: update description?`,
-            ...rest,
-            suggestedDescription: description
+            ...suggestion
         };
     }
 

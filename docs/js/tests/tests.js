@@ -47,7 +47,7 @@ import { resolveView, resolveAction, pickView, mergeView, matchesKeyPattern, set
 import { SEARCH_LIMITS, searchWords, matchRow, matchRows, makeHighlighter } from '../application/utils/views/searchMatch.js';
 import { formatValue, formatText } from '../application/utils/views/fieldFormat.js';
 import { rowsToCards, bucketRowsToCards } from '../application/utils/views/cardsAdapter.js';
-import { cardsReplaceValue } from '../application/utils/views/decorations.js';
+import { placeDecorations } from '../application/utils/views/decorations.js';
 import { rowsToChart } from '../application/utils/views/chartAdapter.js';
 import { bucketKey, bucketRows, bucketLabel, aggregate } from '../application/utils/views/buckets.js';
 import { applyColorRule, colorFor, rowColorFor } from '../application/utils/views/viewColor.js';
@@ -616,7 +616,6 @@ test('DATA INTEGRITY', 'a store save that hits a blocked change keeps its edits 
 test('DATA INTEGRITY', 'a blocked change while taking a lock keeps the edit, never retries, and turns saving off', () => _withIntegrityEvents(async (heard) => {
     const grid = await ApplicationUtils.getLocksData();   // cached: frozen
     let retried = false;
-    let reverted = false;
     const page = {
         lockNamespace: 'INTEGRITY_TEST', lockKey: 'C', isLocked: false, _lockRequest: null,
         setLockState() {}, _retryLockWhenConnected() { retried = true; }, $modal: { alert() {} },
@@ -627,11 +626,11 @@ test('DATA INTEGRITY', 'a blocked change while taking a lock keeps the edit, nev
     FakeGoogleSheetsService.faults = { beforeWrite: () => { grid.lockKeys.push('stray'); } };
     let stands;
     try {
-        stands = await _asUser(() => editLockMixin.methods.editWithLock.call(page, () => {}, () => { reverted = true; }));
+        stands = await _asUser(() => editLockMixin.methods.editWithLock.call(page, () => {}));
     } finally {
         FakeGoogleSheetsService.faults = null;
     }
-    assertEqual([stands, reverted, retried, areWritesHeld(), heard.map(h => h.write)], [true, false, false, true, [true]], 'kept, not retried, saving off');
+    assertEqual([stands, retried, areWritesHeld(), heard.map(h => h.write)], [true, false, true, [true]], 'kept, not retried, saving off');
 }));
 
 test('DATA INTEGRITY', 'two locks on new keys taken at once get their own rows', async () => {
@@ -2537,7 +2536,7 @@ test('ITEM VARIANTS', 'description matching uses the variant or base description
     assertEqual(await check('(1) CAB-005b Tall gray storage cabinet with locking doors'), null, 'declared variant matches its description');
     assertEqual(await check('(6) CAB-005 Tall gray storage cabinet'), null, 'base line matches the base description without variant lines');
     const mismatch = await check('(1) CAB-005b red cabinet');
-    assertEqual([mismatch?.type, mismatch?.variant, mismatch?.inventoryDescription], ['description mismatch', 'CAB-005b', 'Tall gray storage cabinet with locking doors'], 'variant mismatch keeps the variant');
+    assertEqual([mismatch?.type, mismatch?.variant, mismatch?.inventoryDescription, mismatch?.suggestedDescription], ['description mismatch', 'CAB-005b', 'Tall gray storage cabinet with locking doors', '(1) CAB-005b Tall gray storage cabinet with locking doors'], 'variant mismatch keeps the variant, in its suggested line too');
     const undeclared = await check('(1) CAB-005C Tall gray storage cabinet, short top');
     assertEqual([undeclared?.type, undeclared?.severity, undeclared?.message, undeclared?.variant], ['undeclared variant', 'attention', 'Undeclared variant of CAB-005', 'CAB-005C'], 'undeclared variant');
 });
@@ -3079,10 +3078,12 @@ test('INDEX NAMES', 'suggestions are looser than the match: abbreviations count,
 });
 
 // The schedule's white card (a canonical index name) has replacesValue: renderers draw it in place of
-// the value (cardsReplaceValue), which search still reads. The cards layout draws only plain cards
+// the value (placeDecorations' replaced keys), which search still reads. The cards layout draws only plain cards
 // inline, so it keeps the value beside an actionable one.
 test('INDEX NAMES', 'a canonical-name card stands in for the value it names', async () => {
-    assertEqual([cardsReplaceValue([{ message: 'AUSTAL USA', replacesValue: true }]), cardsReplaceValue([{ message: '⚠' }]), cardsReplaceValue(null)], [true, false, false], 'the flag');
+    const decorate = (row, key) => key === 'client' ? [{ message: 'AUSTAL USA', replacesValue: true }] : key === 'show' ? [{ message: '⚠' }] : [];
+    const placed = (shown) => [...placeDecorations(decorate, ['client', 'show'], {}, shown).replaced];
+    assertEqual([placed(['client', 'show']), placed(['show'])], [['client'], []], 'the flag, on displayed keys only');
     const r = withViewWarnings(() => resolveView([{ key: 'show' }, { key: 'client' }], { id: 'cards', layout: 'cards', cards: { card: [['show'], ['client']] } })).result;
     const rows = [{ show: 'WORKBOAT', client: 'Austal' }];
     const card = (extra) => rowsToCards(rows, r, { decorations: (row, key) => key === 'client' ? [{ message: 'AUSTAL USA', class: 'white', replacesValue: true, ...extra }] : [], decorationKeys: ['client'] })[0].content;
@@ -3195,10 +3196,10 @@ test('DESCRIPTION UPDATE SUGGESTIONS', 'item number changed, text unchanged', as
         message: 'Item changed to TABLE-002: update description?',
         from: 'TABLE-001',
         to: 'TABLE-002',
+        suggestedDescription: `(2) TABLE-002 ${TABLE_002_TEXT}`,
         packlistDescription: 'Conference room table black 30 x 76 x 30',
         inventoryDescription: TABLE_002_TEXT,
-        textEdited: false,
-        suggestedDescription: `(2) TABLE-002 ${TABLE_002_TEXT}`
+        textEdited: false
     }, 'suggestion for TABLE-001 → TABLE-002');
 });
 

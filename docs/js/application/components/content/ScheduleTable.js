@@ -1,5 +1,5 @@
 import { html, Requests, parseDate, toUSDateString, parseBoothSquareFeet, DataView, getReactiveStore, createAnalysisConfig, invalidateCache, Priority, runNonessentialAnalysisOnAllStores, SEVERITY, canEdit } from '../../index.js';
-import { IndexResolutionComponent, IndexNameComponent, indexConflictMessage } from '../interface/IndexResolutionModal.js';
+import { IndexNameComponent, applyIndexOption, openIndexResolutionModal } from '../interface/IndexResolutionModal.js';
 import { TransshipmentModal } from '../interface/ScheduleModals.js';
 import { ShowOutputFiles } from './ShowOutputFiles.js';
 import { buildScheduleFields } from '../../../data_management/abstraction/scheduleFields.js';
@@ -427,6 +427,8 @@ recreateStore() {
             const opens = issue.clickable && (issue.canonicalName || canEdit('schedule'));
             return [{ ...issue, action: opens ? () => this.handleIndexIssueClick(row, issue) : null }];
         },
+        // A white card shows the canonical name; a red one opens the resolution modal, whose picks
+        // are applied at once
         async handleIndexIssueClick(row, issue) {
             if (!issue?.referenceType || !issue?.rawValue) {
                 return;
@@ -435,8 +437,18 @@ recreateStore() {
                 this.showIndexNameModal(issue);
                 return;
             }
-
-            await this.showIndexResolutionModal(row, issue, false);
+            const sourceIdentifier = [row?.Client, row?.Year, row?.Show].filter(Boolean).join(' ');
+            await openIndexResolutionModal(this.$modal, {
+                referenceType: issue.referenceType,
+                rawValue: issue.rawValue,
+                sources: sourceIdentifier ? [{ sourceType: 'schedule', identifier: sourceIdentifier }] : [],
+                onAddOverride: async (scheduleId, packlistId) => {
+                    await Requests.addNameOverride(scheduleId, packlistId);
+                    await this.handleRefresh();
+                    return { applied: true };
+                },
+                onSelectOption: (option) => applyIndexOption(issue.referenceType, option)
+            });
         },
         // The canonical name a value is given, its abbreviations, and Add Abbreviation (IndexNameComponent)
         showIndexNameModal(issue) {
@@ -444,54 +456,10 @@ recreateStore() {
             this.$modal.custom(IndexNameComponent, {
                 issue,
                 onAddAbbreviation: canEdit('schedule')
-                    ? async (abbreviation) => {
-                        const result = await Requests.appendScheduleReferenceAbbreviation(issue.referenceType, issue.canonicalName, abbreviation);
-                        return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, abbreviation) };
-                    }
+                    ? (abbreviation) => applyIndexOption(issue.referenceType, { actionType: 'add-abbreviation', canonicalName: issue.canonicalName, abbreviation })
                     : null,
                 modalClass: 'hamburger-menu'
             }, `${kind}: ${issue.canonicalName}`);
-        },
-        async showIndexResolutionModal(row, issue, includeAllCandidates = false) {
-            try {
-                const resolutionData = await Requests.getScheduleReferenceResolutionOptions(
-                    issue.referenceType,
-                    issue.rawValue,
-                    includeAllCandidates
-                );
-
-                const sourceIdentifier = [row?.Client, row?.Year, row?.Show].filter(Boolean).join(' ');
-
-                const options = resolutionData?.options || [];
-                if (options.length === 0) {
-                    this.$modal.alert('No resolution options available for this value.', 'Missing');
-                    return;
-                }
-
-                const modalTitle = includeAllCandidates
-                    ? `Select ${issue.referenceType}`
-                    : `${issue.referenceType === 'show' ? 'Show' : 'Client'} Missing`;
-
-                this.$modal.custom(IndexResolutionComponent, {
-                    issue,
-                    options,
-                    includeAllCandidates,
-                    sources: sourceIdentifier ? [{ sourceType: 'schedule', identifier: sourceIdentifier }] : [],
-                    onFetchOverrideTargets: (sourceType) => Requests.getOverrideTargets(sourceType),
-                    onAddOverride: async (scheduleId, packlistId) => {
-                        await Requests.addNameOverride(scheduleId, packlistId);
-                        await this.handleRefresh();
-                        return { applied: true };
-                    },
-                    onSelectOption: async (option) => {
-                        return await this.applyIndexResolutionOption(option, row, issue);
-                    },
-                    modalClass: 'hamburger-menu'
-                }, modalTitle);
-            } catch (error) {
-                console.error('[ScheduleTable] Failed to open index resolution modal:', error);
-                this.$modal.error(`Failed to load resolution options: ${error.message}`, 'Index Resolution Error');
-            }
         },
         openTransshipModal(row, direction = null) {
             // Use original store row so the Ship date is present (tableData clears it for transship rows)
@@ -525,43 +493,6 @@ recreateStore() {
                 runNonessentialAnalysisOnAllStores();
             } catch (e) {
                 this.$modal.alert('Failed to remove transshipment: ' + e.message, 'Error');
-            }
-        },
-        async applyIndexResolutionOption(option, row, issue) {
-            try {
-                if (!option || !issue) {
-                    return { applied: false };
-                }
-
-                if (option.actionType === 'browse-all') {
-                    await this.showIndexResolutionModal(row, issue, true);
-                    return { applied: false, browsedAll: true };
-                }
-
-                if (option.actionType === 'add-new') {
-                    await Requests.addScheduleReferenceName(issue.referenceType, option.canonicalName);
-                    return { applied: true };
-                } else if (option.actionType === 'add-abbreviation') {
-                    const result = await Requests.appendScheduleReferenceAbbreviation(
-                        issue.referenceType,
-                        option.canonicalName,
-                        option.abbreviation
-                    );
-                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, option.abbreviation) };
-                } else if (option.actionType === 'add-custom') {
-                    const result = await Requests.addCustomScheduleReferenceEntry(
-                        issue.referenceType,
-                        option.canonicalName,
-                        option.abbreviation
-                    );
-                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, option.canonicalName) };
-                } else {
-                    return { applied: false };
-                }
-            } catch (error) {
-                console.error('[ScheduleTable] Failed to apply index resolution:', error);
-                this.$modal.error(`Failed to apply resolution: ${error.message}`, 'Index Resolution Error');
-                return { applied: false, message: error.message };
             }
         }
     },

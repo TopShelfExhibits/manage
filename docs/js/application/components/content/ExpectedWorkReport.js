@@ -95,7 +95,7 @@ const ExpectedWorkDetails = {
                 bookedHours: Math.round(month.control.booked),
                 expectedHours: Math.round(month.control.expected),
                 doneHours: Math.round(month.control.done),
-                carriedHours: Math.round(month.control.carried || 0)
+                carriedHours: Math.round(month.control.carried)
             }));
         }
     },

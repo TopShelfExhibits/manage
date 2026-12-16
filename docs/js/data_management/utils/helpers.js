@@ -410,6 +410,19 @@ export function editAreasOfRowChanges(before, after, { key, page, fields }) {
     return [...areas];
 }
 
+/**
+ * The reads quantity analysis (item shortages, show usage, the projection) is made from: the
+ * schedule, every inventory and pack list tab, and both tab lists. A report's Refresh re-reads them
+ * with invalidateCache(QUANTITY_SOURCES, true) (by prefix: every tab).
+ */
+export const QUANTITY_SOURCES = Object.freeze([
+    { namespace: 'database', methodName: 'getData', args: ['PROD_SCHED', 'Production Schedule'] },
+    { namespace: 'database', methodName: 'getData', args: ['INVENTORY'] },
+    { namespace: 'database', methodName: 'getData', args: ['PACK_LISTS'] },
+    { namespace: 'database', methodName: 'getTabs', args: ['INVENTORY'] },
+    { namespace: 'database', methodName: 'getTabs', args: ['PACK_LISTS'] }
+]);
+
 /** Preference row: days ahead the inventory shortage alerts look (missing or 0: alerts off) */
 export const SHORTAGE_ALERT_DAYS_PREFERENCE = 'InventoryShortageAlertDays';
 

@@ -17,7 +17,7 @@
  */
 import { formatText, escapeHtml } from './fieldFormat.js';
 import { colorFor, rowColorFor } from './viewColor.js';
-import { placeDecorations, cardsReplaceValue } from './decorations.js';
+import { placeDecorations } from './decorations.js';
 import { bucketRows } from './buckets.js';
 import { statusColor } from '../severity.js';
 
@@ -34,7 +34,8 @@ function lineHtml(row, keys, resolved, inlineCards) {
         const field = resolved.fieldMap.get(k) || { key: k };
         const text = formatText(row[k], field);
         let html = '';
-        if (text !== '' && !cardsReplaceValue((inlineCards.get(k) || []).filter(c => !c.status && !c.action))) {
+        // A plain card with replacesValue stands in for the value (actionable ones go to the footer)
+        if (text !== '' && !(inlineCards.get(k) || []).some(c => c.replacesValue && !c.status && !c.action)) {
             const color = colorFor(row, field, resolved);
             const safe = escapeHtml(text).replace(/\n/g, '<br>');
             html = color ? `<span class="card ${escapeHtml(color)} value-badge">${safe}</span>` : safe;

@@ -7,7 +7,7 @@ import { searchWords as toSearchWords, matchRows, matchRow, valueContains, value
 import { ContentHeaderComponent } from './contentHeaderComponent.js';
 import { RowDetailsComponent } from './rowDetailsComponent.js';
 import { CellRenderer, DecorationCards, NumberCellInput, sanitizeCellText } from './cells.js';
-import { placeDecorations, cardsReplaceValue } from '../../utils/views/decorations.js';
+import { placeDecorations } from '../../utils/views/decorations.js';
 import { useBatchEdits } from '../../utils/cellEdits.js';
 import { isOpaqueType } from '../../../data_management/utils/column-types.js';
 
@@ -2997,10 +2997,6 @@ export const TableComponent = {
         cellDecorations(row, key) {
             return this.rowDecorMap.get(row)?.byKey.get(key) || [];
         },
-        // The key's cards stand in for its value (cardsReplaceValue); an editable cell keeps its editor
-        valueReplaced(row, column) {
-            return !column.editable && cardsReplaceValue(this.cellDecorations(row, column.key));
-        },
         rowLevelDecorations(row) {
             return this.rowDecorMap.get(row)?.rowLevel || [];
         },
@@ -4526,8 +4522,8 @@ export const TableComponent = {
                                                 :revert="isBatchEditing ? (event) => revertCellToOriginal(idx, column, event) : null"
                                             />
                                         </slot>
-                                        <!-- A card standing in for the value: the cards alone (below) -->
-                                        <template v-else-if="valueReplaced(row, column)"></template>
+                                        <!-- A card standing in for the value: the cards alone (below); an editable cell keeps its editor -->
+                                        <template v-else-if="!column.editable && rowDecorMap.get(row)?.replaced.has(column.key)"></template>
                                         <!-- Registry or page cell (editable text fields use the text cell) -->
                                         <CellRenderer
                                             v-else-if="column.cell"
@@ -4562,7 +4558,7 @@ export const TableComponent = {
                                         <!-- Inline keys on the slot's first line -->
                                         <template v-for="col in (slotByKey.get(column.key)?.inline || [])" :key="col.key">
                                             <span class="chip-sep"> | </span>
-                                            <span v-if="!valueReplaced(row, col)" :class="[cellColorClass(row, col), { 'search-match': hasSearchMatch(row[col.key], col) }]">
+                                            <span v-if="col.editable || !rowDecorMap.get(row)?.replaced.has(col.key)" :class="[cellColorClass(row, col), { 'search-match': hasSearchMatch(row[col.key], col) }]">
                                                 <CellRenderer v-if="col.cell" :row="row" :field="col" renderer="table" density="full" :search-term="activeSearchKey" :highlight="highlightSearchText" :theme="theme" :cell-slot="$slots.cell" :cell-scope="{ rowIndex: idx }" />
                                                 <span v-else v-html="highlightSearchText(row[col.key], col)"></span>
                                             </span>
@@ -4593,7 +4589,7 @@ export const TableComponent = {
                                     >
                                         <template v-for="(col, ci) in line" :key="col.key">
                                             <span v-if="ci > 0" class="chip-sep"> | </span>
-                                            <span v-if="!valueReplaced(row, col)" :class="cellColorClass(row, col)">
+                                            <span v-if="col.editable || !rowDecorMap.get(row)?.replaced.has(col.key)" :class="cellColorClass(row, col)">
                                                 <CellRenderer v-if="col.cell" :row="row" :field="col" renderer="table" density="full" :search-term="activeSearchKey" :highlight="highlightSearchText" :theme="theme" :cell-slot="$slots.cell" :cell-scope="{ rowIndex: idx }" />
                                                 <span v-else v-html="highlightSearchText(row[col.key], col)"></span>
                                             </span>

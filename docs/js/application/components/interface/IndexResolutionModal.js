@@ -6,19 +6,45 @@ import { html, Requests } from '../../index.js';
  */
 const IGNORE_KEYWORD = '__IGNORE__';
 
-/** The message for a refused index write (a conflict from addCustomReferenceEntry or addReferenceAbbreviation) */
-export function indexConflictMessage(result, fallbackValue = '') {
-    const conflictName = result?.conflict?.existingName || '';
-    const conflictValue = result?.conflict?.value || fallbackValue;
-    const fieldLabel = result?.conflict?.field === 'abbreviation' ? 'abbreviation' : 'name';
-    return `The ${fieldLabel} "${conflictValue}" already exists${conflictName ? ` on ${conflictName}` : ''}.`;
+/**
+ * Apply a resolution option to the client/show index: add the name, an abbreviation, a custom name
+ * (one the index already has takes the value as an abbreviation instead) or a name override. The
+ * schedule, the pack lists and the index mismatch report all apply their picks through it.
+ * @param {'client'|'show'} referenceType
+ * @param {{ actionType: string, canonicalName?: string, abbreviation?: string, scheduleId?: string, packlistId?: string }} option
+ * @returns {Promise<{ applied: boolean, message?: string }>} message: why the index refused the write
+ */
+export async function applyIndexOption(referenceType, { actionType, canonicalName, abbreviation, scheduleId, packlistId }) {
+    let result;
+    if (actionType === 'add-new') {
+        await Requests.addScheduleReferenceName(referenceType, canonicalName);
+        return { applied: true };
+    } else if (actionType === 'add-override-link' || actionType === 'add-override-ignore') {
+        await Requests.addNameOverride(scheduleId || '', packlistId || '');
+        return { applied: true };
+    } else if (actionType === 'add-abbreviation') {
+        result = await Requests.appendScheduleReferenceAbbreviation(referenceType, canonicalName, abbreviation);
+    } else if (actionType === 'add-custom') {
+        result = await Requests.addCustomScheduleReferenceEntry(referenceType, canonicalName, abbreviation);
+        if (!result?.applied && result?.conflict?.field === 'name' && result.conflict.existingName) {
+            result = await Requests.appendScheduleReferenceAbbreviation(referenceType, result.conflict.existingName, abbreviation);
+        }
+    } else {
+        return { applied: false };
+    }
+    if (result?.applied) return { applied: true };
+    const { field, value, existingName } = result?.conflict || {};
+    const shown = value || (actionType === 'add-abbreviation' ? abbreviation : canonicalName);
+    return { applied: false, message: `The ${field === 'abbreviation' ? 'abbreviation' : 'name'} "${shown}" already exists${existingName ? ` on ${existingName}` : ''}.` };
 }
 
 /**
- * A modal asking for one new index value: a custom client/show name, or an abbreviation.
+ * A modal asking for one new index value: a custom client/show name, or an abbreviation. Its nodes
+ * go straight into the modal's .content.
  * onSubmit(value) → { applied, message }: closes when applied, else shows the message.
  */
 export const IndexValueEntryComponent = {
+    inheritAttrs: false,
     props: {
         label: String,
         placeholder: String,
@@ -57,24 +83,19 @@ export const IndexValueEntryComponent = {
         }
     },
     template: html`
-        <div :style="isSubmitting ? 'opacity: 0.7;' : ''">
-            <label>{{ label }}</label>
-            <div class="input-container" style="margin-bottom: 0.75rem;">
-                <input
-                    type="text"
-                    v-model="value"
-                    :disabled="isSubmitting"
-                    :placeholder="placeholder"
-                    class="search-input"
-                    style="width: 100%;"
-                    @keydown.enter.prevent="submit"
-                />
-            </div>
-            <p v-if="errorMessage" style="color: var(--color-red); margin-bottom: 0.75rem;">{{ errorMessage }}</p>
-            <div class="button-bar">
-                <button @click="submit" :disabled="isSubmitting || !value.trim()" class="blue">Submit</button>
-                <button @click="$emit('close-modal')" :disabled="isSubmitting" class="gray">Cancel</button>
-            </div>
+        <label>{{ label }}</label>
+        <input
+            type="text"
+            v-model="value"
+            :disabled="isSubmitting"
+            :placeholder="placeholder"
+            class="search-input"
+            @keydown.enter.prevent="submit"
+        />
+        <p v-if="errorMessage" class="red">{{ errorMessage }}</p>
+        <div class="button-bar">
+            <button @click="submit" :disabled="isSubmitting || !value.trim()" class="blue">Submit</button>
+            <button @click="$emit('close-modal')" :disabled="isSubmitting" class="gray">Cancel</button>
         </div>
     `
 };
@@ -137,19 +158,16 @@ export const IndexNameComponent = {
 };
 
 /**
- * Shared modal component for resolving missing client/show index entries.
- * Used by ScheduleTable, PacklistTable, and IndexMismatchReport.
+ * Shared modal component for resolving missing client/show index entries. Open it with
+ * openIndexResolutionModal (ScheduleTable, the pack list pages, IndexMismatchReport).
  *
  * Props:
  *   issue             { referenceType, rawValue }
  *   options           Array of resolution option objects from getReferenceResolutionOptions
  *   includeAllCandidates  Boolean — switches to full-list browse mode with filter input
- *   onSelectOption    async (option) => { applied, browsedAll, message }
- *                     • In ScheduleTable / PacklistTable: immediately applies the change and
- *                       returns { applied: true } on success, or { applied: false, message }
- *                       on conflict, or { browsedAll: true } when re-opening with all candidates.
- *                     • In IndexMismatchReport: stores the selection as a pending resolution
- *                       and always returns { applied: true } so the modal closes.
+ *   onSelectOption    async (option) => { applied, browsedAll, message }: closes when applied or
+ *                     browsedAll, else stays open. The schedule and pack lists apply the pick at once
+ *                     (applyIndexOption); the mismatch report keeps it for its Save.
  */
 export const IndexResolutionComponent = {
     inject: ['$modal'],
@@ -392,6 +410,47 @@ export const IndexResolutionComponent = {
     `
 };
 
+/**
+ * Open IndexResolutionComponent for a client/show value the index doesn't name: the closest names
+ * (Requests.getScheduleReferenceResolutionOptions), or every name once the user browses all, which
+ * reopens it here. onSelectOption(option) → { applied, message } takes every other pick; an error
+ * it throws is shown. The other props (sources, onAddOverride, showDescription) pass through.
+ * @param {Object} modal - The page's $modal
+ */
+export async function openIndexResolutionModal(modal, { referenceType, rawValue, includeAllCandidates = false, onSelectOption, ...props }) {
+    let options;
+    try {
+        options = (await Requests.getScheduleReferenceResolutionOptions(referenceType, rawValue, includeAllCandidates))?.options || [];
+    } catch (error) {
+        modal.error(`Failed to load resolution options: ${error.message}`, 'Index Resolution Error');
+        return;
+    }
+    if (!options.length) {
+        modal.alert('No resolution options available for this value.', 'Missing');
+        return;
+    }
+    modal.custom(IndexResolutionComponent, {
+        issue: { referenceType, rawValue },
+        options,
+        includeAllCandidates,
+        onFetchOverrideTargets: (sourceType) => Requests.getOverrideTargets(sourceType),
+        modalClass: 'hamburger-menu',
+        ...props,
+        onSelectOption: async (option) => {
+            if (option.actionType === 'browse-all') {
+                await openIndexResolutionModal(modal, { referenceType, rawValue, includeAllCandidates: true, onSelectOption, ...props });
+                return { browsedAll: true };
+            }
+            try {
+                return await onSelectOption(option);
+            } catch (error) {
+                modal.error(`Failed to apply resolution: ${error.message}`, 'Index Resolution Error');
+                return { applied: false, message: error.message };
+            }
+        }
+    }, includeAllCandidates ? `Select ${referenceType}` : `${referenceType === 'show' ? 'Show' : 'Client'} Missing`);
+}
+
 export const packlistIndexResolutionMixin = {
     methods: {
         // Override in consumer to reload state after an attachment change
@@ -438,75 +497,24 @@ export const packlistIndexResolutionMixin = {
             }, 'Link Packlist to Schedule');
         },
 
-        async openPacklistIndexResolutionModal(packlistTitle, referenceType, rawValue, includeAllCandidates = false) {
-            try {
-                const resolutionData = await Requests.getScheduleReferenceResolutionOptions(
-                    referenceType,
-                    rawValue,
-                    includeAllCandidates
-                );
-
-                const options = resolutionData?.options || [];
-                if (options.length === 0) {
-                    this.$modal.alert('No resolution options available for this value.', 'Missing');
-                    return;
-                }
-
-                const modalTitle = includeAllCandidates
-                    ? `Select ${referenceType}`
-                    : `${referenceType === 'show' ? 'Show' : 'Client'} Missing`;
-
-                const issue = { referenceType, rawValue };
-
-                this.$modal.custom(IndexResolutionComponent, {
-                    issue,
-                    options,
-                    includeAllCandidates,
-                    sources: packlistTitle ? [{ sourceType: 'packlist', identifier: packlistTitle }] : [],
-                    onFetchOverrideTargets: (sourceType) => Requests.getOverrideTargets(sourceType),
-                    onAddOverride: async (scheduleId, packlistId) => {
-                        await Requests.addNameOverride(scheduleId, packlistId);
-                        await this._reloadAfterPacklistAttachmentChange(packlistTitle);
-                        return { applied: true };
-                    },
-                    onSelectOption: async (option) => {
-                        return await this.applyPacklistIndexResolution(option, issue, packlistTitle, referenceType, rawValue, includeAllCandidates);
-                    },
-                    modalClass: 'hamburger-menu'
-                }, modalTitle);
-            } catch (error) {
-                this.$modal.error(`Failed to load resolution options: ${error.message}`, 'Index Resolution Error');
-            }
-        },
-
-        async applyPacklistIndexResolution(option, issue, packlistTitle, referenceType, rawValue, includeAllCandidates) {
-            try {
-                if (!option) return { applied: false };
-
-                if (option.actionType === 'browse-all') {
-                    await this.openPacklistIndexResolutionModal(packlistTitle, referenceType, rawValue, true);
-                    return { applied: false, browsedAll: true };
-                }
-
-                if (option.actionType === 'add-new') {
-                    await Requests.addScheduleReferenceName(referenceType, option.canonicalName);
-                } else if (option.actionType === 'add-abbreviation') {
-                    const result = await Requests.appendScheduleReferenceAbbreviation(referenceType, option.canonicalName, option.abbreviation);
-                    if (!result?.applied) return { applied: false, message: indexConflictMessage(result, option.abbreviation) };
-                } else if (option.actionType === 'add-custom') {
-                    const result = await Requests.addCustomScheduleReferenceEntry(referenceType, option.canonicalName, option.abbreviation);
-                    if (!result?.applied) return { applied: false, message: indexConflictMessage(result, option.canonicalName) };
+        // A pick is applied at once; the page then reloads what the attachment changed
+        openPacklistIndexResolutionModal(packlistTitle, referenceType, rawValue) {
+            const reload = () => this._reloadAfterPacklistAttachmentChange(packlistTitle);
+            return openIndexResolutionModal(this.$modal, {
+                referenceType,
+                rawValue,
+                sources: packlistTitle ? [{ sourceType: 'packlist', identifier: packlistTitle }] : [],
+                onAddOverride: async (scheduleId, packlistId) => {
+                    await Requests.addNameOverride(scheduleId, packlistId);
+                    await reload();
                     return { applied: true };
-                } else {
-                    return { applied: false };
+                },
+                onSelectOption: async (option) => {
+                    const result = await applyIndexOption(referenceType, option);
+                    if (result.applied) await reload();
+                    return result;
                 }
-
-                await this._reloadAfterPacklistAttachmentChange(packlistTitle);
-                return { applied: true };
-            } catch (error) {
-                this.$modal.error(`Failed to apply resolution: ${error.message}`, 'Resolution Error');
-                return { applied: false };
-            }
+            });
         }
     }
 };

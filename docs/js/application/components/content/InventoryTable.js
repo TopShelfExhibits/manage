@@ -846,8 +846,7 @@ export const InventoryTableComponent = {
 
             const row = colKey && this.inventoryTableStore?.data[rowIdx];
             if (!row) return;
-            const previous = row[colKey];
-            await this.editWithLock(() => { row[colKey] = value; }, () => { row[colKey] = previous; });
+            await this.editWithLock(() => { row[colKey] = value; });
         },
         async handleNewRow(positionData) {
             // positionData: { position: 'above'|'below', targetIndex: number }
@@ -1142,8 +1141,7 @@ export const InventoryTableComponent = {
             const store = this.inventoryTableStore;
             if (!store || store.indexOfRow(row) < 0) return;
 
-            const toggle = () => store.toggleRowDeletion(row);
-            await this.editWithLock(toggle, toggle, { action: 'delete', undo: 'deletion' });
+            await this.editWithLock(() => store.toggleRowDeletion(row), { action: 'delete', undo: 'deletion' });
         },
 
         /**
@@ -1161,11 +1159,7 @@ export const InventoryTableComponent = {
             }
             // Fields the archived row lacks (a column added since) start empty
             const fieldNames = Object.keys(store.data[0] || {}).filter(key => key !== 'AppData');
-            const restored = await this.editWithLock(
-                () => store.addRow(row, fieldNames),
-                () => store.data.splice(store.indexOfRow(row), 1), // the unsaved restored row only
-                { action: 'restore', undo: 'restore' }
-            );
+            const restored = await this.editWithLock(() => store.addRow(row, fieldNames), { action: 'restore', undo: 'restore' });
             if (restored) this.revertNote = `restore ${row.itemNumber || 'item'}`.slice(0, getInventoryNoteMaxLength());
         },
 
@@ -1180,10 +1174,8 @@ export const InventoryTableComponent = {
 
             // Only the fields the row has (a tab without a Thumbnail column has no thumbnail)
             const fields = HISTORY_FIELDS.filter(field => field in target);
-            const previous = Object.fromEntries(fields.map(field => [field, target[field]]));
             const reverted = await this.editWithLock(
                 () => fields.forEach(field => { target[field] = detail.revertState[field] ?? ''; }),
-                () => Object.assign(target, previous),
                 { action: 'revert', undo: 'revert' }
             );
             if (!reverted) return;

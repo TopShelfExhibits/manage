@@ -325,20 +325,19 @@ class productionUtils_uncached {
 
     /**
      * The client and show indexes (CACHE/Clients, CACHE/Shows), each name (trimmed; rows without
-     * one skipped) with its abbreviations, in sheet order: what every index match reads.
+     * one skipped) with its abbreviations, in sheet order: what every index match reads. Keyed by
+     * reference type, so a match reads referenceData[kind].
      * @param {Object} deps - Dependency decorator for tracking calls
-     * @returns {Promise<{clients:{indexData:Array<{name:string, abbreviations:string[]}>}, shows:{indexData:Array}}>}
+     * @returns {Promise<{client: Array<{name:string, abbreviations:string[]}>, show: Array<{name:string, abbreviations:string[]}>}>}
      * @private
      */
     static async computeIdentifierReferenceData(deps) {
         const clientsData = await deps.call(Database.getData, 'CACHE', 'Clients', { name: 'Clients', abbr: 'Abbreviations' });
         const showsData = await deps.call(Database.getData, 'CACHE', 'Shows', { name: 'Shows', abbr: 'Abbreviations' });
-        const buildRef = (data) => ({
-            indexData: data
-                .map(row => ({ name: normalizeText(row.name), abbreviations: _splitAbbreviations(row.abbr) }))
-                .filter(entry => entry.name)
-        });
-        return { clients: buildRef(clientsData), shows: buildRef(showsData) };
+        const buildRef = (data) => data
+            .map(row => ({ name: normalizeText(row.name), abbreviations: _splitAbbreviations(row.abbr) }))
+            .filter(entry => entry.name);
+        return { client: buildRef(clientsData), show: buildRef(showsData) };
     }
 
     /**
@@ -426,7 +425,7 @@ class productionUtils_uncached {
         const kind = referenceType === 'show' ? 'show' : 'client';
         const normalizedRaw = normalizeText(rawValue);
         const refData = await deps.call(ProductionUtils.computeIdentifierReferenceData);
-        const indexData = (kind === 'show' ? refData.shows : refData.clients).indexData;
+        const indexData = refData[kind];
 
         if (!normalizedRaw) {
             return { referenceType: kind, rawValue: '', options: [] };
@@ -1706,7 +1705,7 @@ function _resolveIndexName(referenceData, kind, name, fuzzy) {
     const words = _shortWords(raw);
     // Each candidate token (a name or an abbreviation) with the name it stands for
     const nameOf = new Map();
-    for (const e of (kind === 'show' ? referenceData.shows : referenceData.clients).indexData) {
+    for (const e of referenceData[kind]) {
         for (const token of [e.name, ...e.abbreviations]) {
             if (!nameOf.has(token) && (isShort || _shortWords(token) === words)) nameOf.set(token, e.name);
         }
@@ -1729,9 +1728,9 @@ function _shortWords(text) {
 function _indexEntry(referenceData, kind, name) {
     const key = normalizeMatchKey(name);
     if (!key) return null;
-    const { indexData } = kind === 'show' ? referenceData.shows : referenceData.clients;
-    return indexData.find(e => normalizeMatchKey(e.name) === key)
-        || indexData.find(e => e.abbreviations.some(a => normalizeMatchKey(a) === key)) || null;
+    const index = referenceData[kind];
+    return index.find(e => normalizeMatchKey(e.name) === key)
+        || index.find(e => e.abbreviations.some(a => normalizeMatchKey(a) === key)) || null;
 }
 
 // A CACHE/Clients or CACHE/Shows row by its name (case-insensitive): the header indexes, and its

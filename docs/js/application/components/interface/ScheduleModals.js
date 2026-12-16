@@ -1,6 +1,6 @@
 import { html, Requests, DataView, ScheduleFilterSelect, toISODateString, parseDate, getReactiveStore, runNonessentialAnalysisOnAllStores, canEdit } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
-import { IndexValueEntryComponent, indexConflictMessage } from './IndexResolutionModal.js';
+import { IndexValueEntryComponent, applyIndexOption } from './IndexResolutionModal.js';
 
 // The index manager's table: a name and its abbreviations, both searched
 const INDEX_MANAGER_VIEWS = {
@@ -61,10 +61,7 @@ export const IndexManagerModal = {
             this.$modal.custom(IndexValueEntryComponent, {
                 label: `A new abbreviation for ${row.name}. It must not already be a name or abbreviation in the ${this.kind} index.`,
                 placeholder: 'abbreviation...',
-                onSubmit: async (abbreviation) => {
-                    const result = await Requests.appendScheduleReferenceAbbreviation(this.kind, row.name, abbreviation);
-                    return result?.applied ? { applied: true } : { applied: false, message: indexConflictMessage(result, abbreviation) };
-                },
+                onSubmit: (abbreviation) => applyIndexOption(this.kind, { actionType: 'add-abbreviation', canonicalName: row.name, abbreviation }),
                 modalClass: 'hamburger-menu'
             }, `Add abbreviation for ${row.name}`);
         },
