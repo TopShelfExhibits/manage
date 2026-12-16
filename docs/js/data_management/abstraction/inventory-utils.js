@@ -141,6 +141,8 @@ class inventoryUtils_uncached {
             if (!itemsByTab[tab]) itemsByTab[tab] = [];
             itemsByTab[tab].push(item);
         };
+        // A day offset counts from today (getToday: the result follows the date rollover)
+        if (typeof referenceDate === 'number') referenceDate = offsetToISO(referenceDate, await deps.call(ApplicationUtils.getToday));
         const refDeciseconds = referenceDate ? Math.floor(parseDate(referenceDate).getTime() / 100) : null;
         const results = [];
         // The items' tabs in one request; the loop below reads them from the cache
@@ -214,7 +216,9 @@ class inventoryUtils_uncached {
         let tabData = await deps.call(Database.getData, 'INVENTORY', resolvedTabName, mapping);
 
         // If a referenceDate is provided, project the data to that date by applying
-        // any pending changes due on or before that date (in-memory, no save).
+        // any pending changes due on or before that date (in-memory, no save). A day offset
+        // counts from today (getToday: the result follows the date rollover).
+        if (typeof referenceDate === 'number') referenceDate = offsetToISO(referenceDate, await deps.call(ApplicationUtils.getToday));
         if (referenceDate) {
             const refDeciseconds = Math.floor(parseDate(referenceDate).getTime() / 100);
             const { updatedItems } = EditHistoryUtils.applyPendingChangesToData(tabData, refDeciseconds);

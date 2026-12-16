@@ -1,4 +1,4 @@
-import { html, parseDate, LoadingBarComponent, NavigationRegistry, undoRegistry, setTableRowSelectionState, modalManager, readRowMetadata, writeRowMetadata } from '../../index.js';
+import { html, parseDate, LoadingBarComponent, NavigationRegistry, undoRegistry, setTableRowSelectionState, modalManager, readRowMetadata, writeRowMetadata, today } from '../../index.js';
 import { useSearch, SearchBoxComponent, scrollToSearchResult } from '../../utils/useSearch.js';
 import { useStickyHeader } from '../../utils/useStickyHeader.js';
 import { formatValue, formatText, escapeHtml } from '../../utils/views/fieldFormat.js';
@@ -3004,12 +3004,12 @@ export const TableComponent = {
         // Cell colour from the view (style[key].color); the edit state class is added after it
         cellColorClass(row, column) {
             if (!column?.colorRule || !row) return '';
-            return colorFor(row, column, this.resolved);
+            return colorFor(row, column, this.resolved, today());
         },
         // Row colour from the view (rowColor) — lowest colour precedence (§4.9)
         rowColorClass(row) {
             if (!this.resolved?.rowColor || !row) return '';
-            return rowColorFor(row, this.resolved);
+            return rowColorFor(row, this.resolved, today());
         },
         getCellClass(value, column, rowIndex) {
             const row = typeof rowIndex === 'number' && this.data ? this.data[rowIndex] : null;

@@ -1,4 +1,4 @@
-import { html, parseDate, LoadingBarComponent, NavigationRegistry, readRowMetadata } from '../../index.js';
+import { html, parseDate, LoadingBarComponent, NavigationRegistry, readRowMetadata, today } from '../../index.js';
 import { useSearch, SearchBoxComponent, scrollToSearchResult, scrollToActiveResult } from '../../utils/useSearch.js';
 import { useStickyHeader } from '../../utils/useStickyHeader.js';
 import { formatText, escapeHtml } from '../../utils/views/fieldFormat.js';
@@ -367,7 +367,7 @@ export const CalendarComponent = {
             );
         },
         isToday(date) {
-            return this._sameDay(date, new Date());
+            return this._sameDay(date, parseDate(today()));
         },
         isFirstOfMonth(date) {
             return date.getDate() === 1;
@@ -387,7 +387,7 @@ export const CalendarComponent = {
             if (!seg.isStart) cls.push('chip-continuation');
             if (!seg.isEnd) cls.push('chip-continues');
             if (seg.row && seg.row.AppData && seg.row.AppData._analyzing) cls.push('analyzing');
-            const colorCls = this.resolved?.rowColor ? rowColorFor(seg.row, this.resolved) : '';
+            const colorCls = this.resolved?.rowColor ? rowColorFor(seg.row, this.resolved, today()) : '';
             cls.push(colorCls || 'blue');
             if (!this.chipIsTrigger) cls.push('chip-no-trigger');
             if (this.chipIsTrigger && this.hoveredKey !== null && this.hoveredKey === seg.chipKey) cls.push('hovered');
@@ -423,7 +423,7 @@ export const CalendarComponent = {
             return this.rowDecorMap.get(row)?.rowLevel || [];
         },
         valueColorClass(row, col) {
-            return col.colorRule ? colorFor(row, col, this.resolved) : '';
+            return col.colorRule ? colorFor(row, col, this.resolved, today()) : '';
         },
         selectSearchResultFor(row) {
             if (!this.searchActive) return;

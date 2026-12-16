@@ -1,4 +1,4 @@
-import { html, InventoryTableComponent, hamburgerMenuRegistry, NavigationRegistry, Requests, DataView, DashboardToggleComponent, ProposalUtils, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, invalidateCache, todayISOString, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, categoryShortageCards, categoryUntrackedCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, ParamToggles } from '../../index.js';
+import { html, InventoryTableComponent, hamburgerMenuRegistry, NavigationRegistry, Requests, DataView, DashboardToggleComponent, ProposalUtils, getReactiveStore, findMatchingStores, createAnalysisConfig, generateStoreKey, authState, invalidateCache, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, categoryShortageCards, categoryUntrackedCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, ParamToggles } from '../../index.js';
 import { ShowInventoryReport } from './ShowInventoryReport.js';
 import { InventoryItemReport } from './InventoryItemReport.js';
 import { InventoryItemTimeline } from './InventoryItemTimeline.js';
@@ -464,8 +464,8 @@ export const InventoryContent = {
             this.navigateToPath(NavigationRegistry.pathWithSearch(`inventory/${String(row.tab).toLowerCase()}`, this.containerPath));
         },
         initializeInventoryStore() {
-            // All inventory rows (pending changes applied as of today); autoLoad
-            this.inventoryStore = getReactiveStore(Requests.getAllInventoryData, null, [todayISOString()]);
+            // All inventory rows, pending changes applied as of today (day offset 0); autoLoad
+            this.inventoryStore = getReactiveStore(Requests.getAllInventoryData, null, [0]);
         },
         initializeCategoriesStore() {
             // Category search reads the item rows directly (R1.5/R2.12), so no hidden-search indexing (D7)

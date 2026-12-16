@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, InventoryCategoryFilter, Priority, invalidateCache, todayISOString } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, InventoryCategoryFilter, Priority, invalidateCache } from '../../index.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 
 // What each summary key is. thumbnail is the item's, joined by item number (itemThumbnails.js).
@@ -114,7 +114,7 @@ export const PacklistItemsSummary = {
             ]);
             this.projectShipDate = shipDate || null;
             this.projectReturnDate = returnDate || null;
-            const referenceDate = shipDate || todayISOString();
+            const referenceDate = shipDate || 0; // A day offset: today
 
             const analysisConfig = [
                 createAnalysisConfig(

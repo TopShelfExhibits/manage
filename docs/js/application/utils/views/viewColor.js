@@ -14,26 +14,26 @@
 import { getAutoColorClass } from '../autoColor.js';
 import { severityColor } from '../severity.js';
 import { SEVERITY } from '../../../data_management/utils/severity.js';
-import { parseDate } from '../../../data_management/utils/helpers.js';
+import { parseDate, todayISOString } from '../../../data_management/utils/helpers.js';
 import { isCheckedValue } from '../../../data_management/utils/checkbox-values.js';
 
 /**
  * Colour class for a date based on proximity to today (moved from TableComponent).
  * Within 2 days (or up to a week past) → critical (red); within 7 days → warning (orange).
  * @param {*} dateValue
- * @param {Date} [now]
+ * @param {string} [today] - ISO date to count from (a component passes today(), so it follows the date)
  * @returns {string}
  */
-export function getDateColorClass(dateValue, now = new Date()) {
+export function getDateColorClass(dateValue, today = todayISOString()) {
     if (!dateValue) return '';
     const date = dateValue instanceof Date ? dateValue : parseDate(dateValue);
     if (!date || isNaN(date.getTime())) return '';
 
-    const today = new Date(now);
-    today.setHours(0, 0, 0, 0);
+    const start = parseDate(today);
+    start.setHours(0, 0, 0, 0);
     const target = new Date(date);
     target.setHours(0, 0, 0, 0);
-    const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    const diffDays = Math.ceil((target.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
 
     if (diffDays < -7) return '';
     if (diffDays <= 2) return severityColor(SEVERITY.critical);
@@ -51,18 +51,19 @@ function isDateField(field) {
  * @param {*} value
  * @param {Object} [field]
  * @param {Object} [row] - the value's row ('differs:' compares with another of its keys)
+ * @param {string} [today] - ISO date date proximity counts from (getDateColorClass)
  * @returns {string} class name or ''
  */
-export function applyColorRule(rule, value, field, row) {
-    const cls = _applyColorRule(rule, value, field, row);
+export function applyColorRule(rule, value, field, row, today) {
+    const cls = _applyColorRule(rule, value, field, row, today);
     return severityColor(cls) || cls;
 }
 
-function _applyColorRule(rule, value, field, row) {
+function _applyColorRule(rule, value, field, row, today) {
     if (!rule) return '';
     if (rule === 'auto') {
         if (value === null || value === undefined || value === '') return '';
-        if (isDateField(field)) return getDateColorClass(value);
+        if (isDateField(field)) return getDateColorClass(value, today);
         const num = typeof value === 'number' ? value : parseFloat(value);
         if (!Number.isFinite(num)) return '';
         return getAutoColorClass(num);
@@ -91,25 +92,27 @@ function _applyColorRule(rule, value, field, row) {
  * @param {Object} row
  * @param {{ key: string }} field
  * @param {{ style?: Object<string, { color?: string }> }} resolved
+ * @param {string} [today] - ISO date date colours count from
  * @returns {string}
  */
-export function colorFor(row, field, resolved) {
+export function colorFor(row, field, resolved, today) {
     if (!row || !field) return '';
     const rule = resolved?.style?.[field.key]?.color;
     if (!rule) return '';
-    return applyColorRule(rule, row[field.key], field, row);
+    return applyColorRule(rule, row[field.key], field, row, today);
 }
 
 /**
  * Row colour from the resolved view's rowColor: { field, rule, fallback }.
  * @param {Object} row
  * @param {{ rowColor?: { field: string, rule: string, fallback?: string }, fieldMap?: Map }} resolved
+ * @param {string} [today] - ISO date date colours count from
  * @returns {string}
  */
-export function rowColorFor(row, resolved) {
+export function rowColorFor(row, resolved, today) {
     const rc = resolved?.rowColor;
     if (!row || !rc || !rc.field) return '';
     const field = resolved.fieldMap?.get?.(rc.field) || { key: rc.field };
-    const cls = applyColorRule(rc.rule || 'value', row[rc.field], field, row);
+    const cls = applyColorRule(rc.rule || 'value', row[rc.field], field, row, today);
     return cls || severityColor(rc.fallback) || rc.fallback || '';
 }

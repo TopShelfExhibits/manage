@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, todayISOString, THUMBNAIL_FIELD } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, THUMBNAIL_FIELD } from '../../index.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 
 /**
@@ -78,8 +78,8 @@ export const InventorySelectorModal = {
     },
     async mounted() {
         try {
-            const referenceDate = (this.loadReferenceDate && await this.loadReferenceDate()) || todayISOString();
-            // Read-only store; quantities as of the reference date (pending changes applied)
+            const referenceDate = (this.loadReferenceDate && await this.loadReferenceDate()) || 0;
+            // Read-only store; quantities as of the reference date (pending changes applied; 0: today)
             this.inventoryStore = getReactiveStore(Requests.getAllInventoryData, null, [referenceDate]);
         } catch (error) {
             console.error('Failed to load inventory data:', error);

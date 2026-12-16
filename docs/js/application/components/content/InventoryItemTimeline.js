@@ -1,4 +1,4 @@
-import { html, Requests, NavigationRegistry, DataView, ScheduleFilterSelect, searchDateRange, getReactiveStore, toISODateString, todayISOString, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap } from '../../index.js';
+import { html, Requests, NavigationRegistry, DataView, ScheduleFilterSelect, searchDateRange, getReactiveStore, toISODateString, today, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap } from '../../index.js';
 import { CellRenderer } from '../interface/cells.js';
 import { valueMatchesAny, searchWords } from '../../utils/views/searchMatch.js';
 import { viewPacklistCard } from '../../utils/packlistLinks.js';
@@ -151,7 +151,7 @@ export const InventoryItemTimeline = {
         calendarData() {
             const raw = this.timelineStore?.data ?? [];
             if (!raw.length) return [];
-            const effectiveEnd = this.endDate || this.filterEndDate || todayISOString();
+            const effectiveEnd = this.endDate || this.filterEndDate || today();
             return raw.map((row, i) => {
                 const nextRow = raw[i + 1];
                 let calendarEnd;

@@ -1811,6 +1811,16 @@ class Requests_uncached {
     }
 
     /**
+     * Today's date (YYYY-MM-DD, local calendar), invalidated at the date rollover. For the UI's
+     * today() (reactiveStores.js); cached code reads ApplicationUtils.getToday.
+     * @param {Object} deps - Dependency decorator for tracking calls
+     * @returns {Promise<string>}
+     */
+    static async getToday(deps) {
+        return await deps.call(ApplicationUtils.getToday);
+    }
+
+    /**
      * Get full item description from inventory
      * @param {Object} deps - Dependency decorator for tracking calls
      * @param {string} itemId - The item identifier
@@ -2223,7 +2233,7 @@ export const Requests = wrapMethods(
     Requests_uncached,
     'api',
     Object.keys(MUTATION_AREAS), // Mutation methods (and fresh reads that must not be cached)
-    ['computeIdentifier'], // Infinite cache methods
+    ['computeIdentifier', 'getToday'], // Infinite cache methods
     {}, // No custom cache durations needed - lock methods delegate to ApplicationUtils caching
     ['getInventoryShortageAlerts', 'getItemThumbnails', 'getInventoryProjection', 'getInventoryProjectionBasis', 'getInventoryProjectionMonths', 'getExpectedWork'] // Persisted methods (CACHE/Analytics)
 );

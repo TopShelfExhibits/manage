@@ -1,4 +1,4 @@
-import { CacheInvalidationBus, ProgressBus, Requests, authState, Auth, isAuthError, isNetworkError, reportIntegrityError, resolveInventoryNoteMaxLength, resolveInventoryTabList, EditHistoryUtils, readRowMetadata, writeRowMetadata } from '../index.js';
+import { CacheInvalidationBus, ProgressBus, Requests, authState, Auth, isAuthError, isNetworkError, reportIntegrityError, resolveInventoryNoteMaxLength, resolveInventoryTabList, EditHistoryUtils, readRowMetadata, writeRowMetadata, todayISOString } from '../index.js';
 import { PriorityQueue, Priority } from './priorityQueue.js';
 import { networkState, onConnectionChange, CONNECTION } from '../../data_management/utils/networkState.js';
 
@@ -21,6 +21,25 @@ export const appSettings = Vue.reactive({
     onlyRunEssentialAnalysis: localStorage.getItem('essentialAnalysisOnly') === 'true', // When true, only run analysis marked as essential
     showDashboardHeaders: localStorage.getItem('showDashboardHeaders') !== 'false' // When false, hide dashboard card headers (defaults to true)
 });
+
+// Today for the UI: Requests.getToday is invalidated at the date rollover, and read again
+const clock = Vue.reactive({ today: null });
+const readToday = () => Requests.getToday().then(day => { clock.today = day; });
+
+/**
+ * Today's date (YYYY-MM-DD). Reactive: computed properties and templates that call it update at
+ * the date rollover. For comparisons with today; a one-time default (a filter's first date) reads
+ * todayISOString(), and a request for data as of today passes a day offset (0) instead.
+ * @returns {string}
+ */
+export function today() {
+    if (!clock.today) {
+        clock.today = todayISOString();
+        CacheInvalidationBus.on('api:getToday', readToday);
+        readToday();
+    }
+    return clock.today;
+}
 
 /**
  * Reactive Store System with Configurable Analysis and Auto-Save

@@ -1,4 +1,4 @@
-import { html, DataView, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, parseDate, todayISOString, getInventoryNoteMaxLength, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, canEdit } from '../../index.js';
+import { html, DataView, ProposalUtils, PROPOSAL_LOCK_NAMESPACE, parseDate, todayISOString, today, getInventoryNoteMaxLength, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, canEdit } from '../../index.js';
 import { editLockMixin } from '../../utils/editLock.js';
 import { getProposalsStore, reloadProposals, proposalPath, proposalTableStore, commitInventoryProposal, PROPOSALS_ROUTE, PROPOSALS_PATH, setProposalArchived, createProposal, splitProposal, mergeIntoProposal, saveProposalEdits, proposalStoreModified, hasProposalBackup } from '../../utils/inventoryProposals.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
@@ -210,13 +210,15 @@ export const InventoryProposalTable = {
             editSubject: 'proposal',
             lockNamespace: PROPOSAL_LOCK_NAMESPACE,
             projectionDate: todayISOString(),
-            todayISO: todayISOString(),
             committing: false,
             PROPOSAL_TABLE_FIELDS,
             PROPOSAL_TABLE_VIEWS
         };
     },
     computed: {
+        todayISO() {
+            return today();
+        },
         // Reads every entry, so it also tracks in-place updates to the store's array
         proposals() {
             return ProposalUtils.groupProposals(this.proposalsStore.data || []);

@@ -1,4 +1,4 @@
-import { html, Requests, DataView, getReactiveStore, NavigationRegistry, invalidateCache, authState, undoRegistry, EditHistoryUtils, todayISOString, ProposalUtils, getInventoryNoteMaxLength, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, editAccess, paramToggleValue } from '../../index.js';
+import { html, Requests, DataView, getReactiveStore, NavigationRegistry, invalidateCache, authState, undoRegistry, EditHistoryUtils, todayISOString, today, ProposalUtils, getInventoryNoteMaxLength, getInventoryTabList, INVENTORY_TAB_PREFERENCES, getShortageAlertsStore, getShortageAlertDays, shortagesByItem, itemShortageCards, itemVariantCards, itemVariantFamilies, THUMBNAIL_FIELD, SEVERITY, isMarkedForDeletion, editAccess, paramToggleValue } from '../../index.js';
 import { editLockMixin } from '../../utils/editLock.js';
 import { thumbnailStyle, iconLabel } from '../../utils/views/viewStyles.js';
 import { CellRenderer, RowDeletionButton } from '../interface/cells.js';
@@ -66,7 +66,7 @@ export const InventorySaveModal = {
     },
     computed: {
         todayISO() {
-            return todayISOString();
+            return today();
         },
         isFutureDate() {
             return this.scheduledDate > this.todayISO;

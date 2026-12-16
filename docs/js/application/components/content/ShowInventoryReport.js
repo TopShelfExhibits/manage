@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, todayISOString, offsetToISO, getAutoColorClass } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, offsetToISO, getAutoColorClass } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 
@@ -16,7 +16,7 @@ export const ShowInventoryReport = {
     data() {
         return {
             reportStore: null,
-            referenceDate: null, // ISO date derived from the active schedule filter (start)
+            referenceDate: null, // The active schedule filter's start (ISO date), or 0 (today)
             endDate: null, // ISO date derived from the active schedule filter (end)
             ctgFilter: null, // Optional filter for item categories (string or null)
             searchFilter: null, // Schedule filter parameters
@@ -204,7 +204,7 @@ export const ShowInventoryReport = {
                 if (!resolvedEnd)   resolvedEnd   = offsetToISO(shipBeforeFilter?.value);
             }
 
-            this.referenceDate = resolvedStart ?? todayISOString();
+            this.referenceDate = resolvedStart ?? 0; // A day offset: today
             this.endDate = resolvedEnd ?? null;
 
             // Apply text filters (filters on the same column are kept together and OR'd)
@@ -294,7 +294,7 @@ export const ShowInventoryReport = {
         navigateToItemPage(row) {
             if (!row.tabName || !row.itemId) return;
             const basePath = `inventory/${row.tabName.toLowerCase()}/${row.itemId}`;
-            const dateFilters = this.referenceDate
+            const dateFilters = this.referenceDate !== null
                 ? [
                     { column: 'Date', value: this.referenceDate, type: 'after' },
                     ...(this.endDate ? [{ column: 'Date', value: this.endDate, type: 'before' }] : [])

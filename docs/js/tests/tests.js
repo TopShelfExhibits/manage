@@ -67,7 +67,7 @@ import { networkState, CONNECTION, trackRequest, checkConnection, onConnectionCh
 import { SEVERITY, remainingSeverity } from '../data_management/utils/severity.js';
 import { severityColor, statusColor } from '../application/utils/severity.js';
 import { getAutoColorClass } from '../application/utils/autoColor.js';
-import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, categoryUntrackedCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry } from '../application/index.js';
+import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, categoryUntrackedCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry, today } from '../application/index.js';
 import { calculateStoreDiff, applyDiffToData, saveDirtyStoresToUserData, createReactiveStore } from '../application/utils/reactiveStores.js';
 import { editLockMixin } from '../application/utils/editLock.js';
 import { resolveEditAccess, editAreaOfPage, editAreaOfTable, editAreasOfRowChanges } from '../data_management/utils/helpers.js';
@@ -7080,6 +7080,45 @@ test('DATE ROLLOVER', 'the rollover invalidates results computed from today, onc
     } finally {
         pinToday(null);
     }
+});
+
+// A request for data as of today passes the day offset 0: its cache key holds no date, and the
+// rollover invalidates it. CAB-004 has 10 in stock (see SHORTAGE ALERTS).
+test('DATE ROLLOVER', 'a day offset reads as of today and follows the rollover', async () => {
+    try {
+        pinToday(ALERTS_TODAY);
+        assertEqual(await Requests.getItemInventoryQuantity('CAB-004', 0), await Requests.getItemInventoryQuantity('CAB-004', ALERTS_TODAY), 'offset 0 is today');
+        const fired = [];
+        const handler = (e) => { if (e.methodName === 'getItemInventoryQuantity' && e.argsString.startsWith('"CAB-004"')) fired.push(e.argsString); };
+        CacheInvalidationBus.on('api', handler);
+        try {
+            pinToday('2025-01-02');
+            assertEqual(fired, ['"CAB-004",0'], 'only the offset read is invalidated');
+        } finally {
+            CacheInvalidationBus.off('api', handler);
+        }
+    } finally {
+        pinToday(null);
+    }
+});
+
+test('DATE ROLLOVER', "the UI's today() follows the rollover", async () => {
+    const waitFor = async (cond) => { for (let i = 0; i < 80 && !cond(); i++) await new Promise(r => setTimeout(r, 25)); return cond(); };
+    try {
+        pinToday(ALERTS_TODAY);
+        today();
+        assertEqual(await waitFor(() => today() === ALERTS_TODAY), true, 'pinned date');
+        pinToday('2025-01-02');
+        assertEqual(await waitFor(() => today() === '2025-01-02'), true, 'next day after the rollover');
+    } finally {
+        pinToday(null);
+    }
+    assertEqual(await waitFor(() => today() === todayISOString()), true, 'back to the real date');
+});
+
+test('DATE ROLLOVER', 'date colours count from the today they are given', async () => {
+    const shipColor = (today) => applyColorRule('auto', '2025-01-03', { format: 'date' }, null, today);
+    assertEqual([shipColor('2025-01-01'), shipColor('2024-12-30'), shipColor('2024-12-01')], ['red', 'orange', ''], 'two days, five days, a month ahead');
 });
 
 // ── Inventory tab preferences: the only source of per-tab inventory settings ──

@@ -11,7 +11,7 @@ export { WORK_CATEGORIES, WORK_ALL_DONE_COLUMN, resolveWorkSettings } from '../d
 export { html } from './utils/template-helpers.js';
 export { Auth, authState, editAccess, canEdit, isAdmin, isAuthError, isNetworkError, isIntegrityError, AUTH_STATUS } from './utils/auth.js';
 export { ParamToggles, paramToggleValue } from './components/interface/paramToggles.js';
-export { getReactiveStore, createAnalysisConfig, findMatchingStores, clearAllReactiveStores, generateStoreKey, appSettings, essentialAnalysisOnly, runNonessentialAnalysisOnAllStores, getPreferencesStore, saveDirtyStoresToUserData, getInventoryNoteMaxLength, getInventoryTabList, isMarkedForDeletion } from './utils/reactiveStores.js';
+export { getReactiveStore, createAnalysisConfig, findMatchingStores, clearAllReactiveStores, generateStoreKey, appSettings, essentialAnalysisOnly, runNonessentialAnalysisOnAllStores, getPreferencesStore, saveDirtyStoresToUserData, getInventoryNoteMaxLength, getInventoryTabList, isMarkedForDeletion, today } from './utils/reactiveStores.js';
 export { Priority } from './utils/priorityQueue.js';
 export { getShortageAlertsStore, getShortageAlertDays, shortageBanner, shortagesByItem, itemShortageCards, categoryShortageCards, categoryUntrackedCards, shortageTimelinePath } from './utils/shortageAlerts.js';
 export { itemVariantCards } from './utils/itemVariants.js';

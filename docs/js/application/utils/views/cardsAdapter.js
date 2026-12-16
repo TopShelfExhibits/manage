@@ -28,7 +28,7 @@ function lineText(row, keys, resolved) {
         .join(' | ');
 }
 
-function lineHtml(row, keys, resolved, inlineCards) {
+function lineHtml(row, keys, resolved, inlineCards, today) {
     const parts = [];
     for (const k of keys) {
         const field = resolved.fieldMap.get(k) || { key: k };
@@ -36,7 +36,7 @@ function lineHtml(row, keys, resolved, inlineCards) {
         let html = '';
         // A plain card with replacesValue stands in for the value (actionable ones go to the footer)
         if (text !== '' && !(inlineCards.get(k) || []).some(c => c.replacesValue && !c.status && !c.action)) {
-            const color = colorFor(row, field, resolved);
+            const color = colorFor(row, field, resolved, today);
             const safe = escapeHtml(text).replace(/\n/g, '<br>');
             html = color ? `<span class="card ${escapeHtml(color)} value-badge">${safe}</span>` : safe;
         }
@@ -64,18 +64,19 @@ function decorationsToFooter(cards) {
  * One card per row.
  * @param {Object[]} rows
  * @param {Object} resolved ResolvedView with layout 'cards'
- * @param {{ decorations?: Function, decorationKeys?: string[], idKey?: string }} [hooks]
+ * @param {{ decorations?: Function, decorationKeys?: string[], idKey?: string, today?: string }} [hooks]
+ *        today: the ISO date date colours count from (the caller's today(), so cards follow it)
  */
 export function rowsToCards(rows, resolved, hooks = {}) {
-    const { decorations = null, decorationKeys = [], idKey = null } = hooks;
+    const { decorations = null, decorationKeys = [], idKey = null, today } = hooks;
     const [titleKeys = [], ...contentLines] = resolved.cards?.card || [];
     const footerLines = resolved.cards?.footer || [];
     const shownKeys = new Set(resolved.shown);
     return (rows || []).map((row, i) => {
         const { byKey, rowLevel } = placeDecorations(decorations, decorationKeys, row, shownKeys);
         const title = lineText(row, titleKeys, resolved);
-        const content = contentLines.map(keys => lineHtml(row, keys, resolved, byKey)).filter(Boolean).join('<br>');
-        const footerParts = footerLines.map(keys => lineHtml(row, keys, resolved, byKey)).filter(Boolean);
+        const content = contentLines.map(keys => lineHtml(row, keys, resolved, byKey, today)).filter(Boolean).join('<br>');
+        const footerParts = footerLines.map(keys => lineHtml(row, keys, resolved, byKey, today)).filter(Boolean);
         const { status, actions } = decorationsToFooter(rowLevel);
         const contentFooter = [...footerParts, ...status].join('<br>') || undefined;
 
@@ -85,7 +86,7 @@ export function rowsToCards(rows, resolved, hooks = {}) {
             content,
             contentFooter,
             footerActions: actions.length ? actions : undefined,
-            cardClass: rowColorFor(row, resolved) || resolved.theme || 'gray',
+            cardClass: rowColorFor(row, resolved, today) || resolved.theme || 'gray',
             hasDetails: !!resolved.hasDetails,
             AppData: row.AppData,
             row,

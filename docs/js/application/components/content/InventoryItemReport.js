@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, todayISOString, offsetToISO, ProposalUtils } from '../../index.js';
+import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, offsetToISO, ProposalUtils } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 import { getProposalsStore } from '../../utils/inventoryProposals.js';
@@ -328,7 +328,7 @@ export const InventoryItemReport = {
                 if (!resolvedStart) resolvedStart = offsetToISO(shipAfterFilter?.value);
                 if (!resolvedEnd)   resolvedEnd   = offsetToISO(shipBeforeFilter?.value);
             }
-            this.referenceDate = resolvedStart ?? todayISOString();
+            this.referenceDate = resolvedStart ?? 0; // A day offset: today
             this.endDate = resolvedEnd ?? null;
 
             // Apply text filters (filters on the same column are kept together and OR'd)

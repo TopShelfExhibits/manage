@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, ScheduleFilterSelect, searchDateRange, todayISOString, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
+import { html, DataView, ButtonBar, ScheduleFilterSelect, searchDateRange, today, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
 import { monthLabel } from './InventoryProjectionReport.js';
 
 const showsText = (n) => `${n} show${n === 1 ? '' : 's'}`;
@@ -149,7 +149,7 @@ export const ExpectedWorkReport = {
     computed: {
         // The date filter starts today or later: this month from today (Requests.getExpectedWork)
         fromToday() {
-            return !!this.filterStartDate && this.filterStartDate >= todayISOString();
+            return !!this.filterStartDate && this.filterStartDate >= today();
         },
         workStore() {
             return getReactiveStore(Requests.getExpectedWork, null, [this.fromToday]);

@@ -1,4 +1,4 @@
-import { html, LoadingBarComponent, NavigationRegistry, parseDate } from '../../index.js';
+import { html, LoadingBarComponent, NavigationRegistry, parseDate, today } from '../../index.js';
 import { useSearch, SearchBoxComponent, scrollToActiveResult } from '../../utils/useSearch.js';
 import { useStickyHeader } from '../../utils/useStickyHeader.js';
 import { matchRows, valueContains } from '../../utils/views/searchMatch.js';
@@ -118,7 +118,7 @@ export const CardsComponent = {
                     bucketAppData: this.bucketAppData
                 });
             }
-            return rowsToCards(this.data, r, { decorations: this.decorations, decorationKeys: this.decorationKeys });
+            return rowsToCards(this.data, r, { decorations: this.decorations, decorationKeys: this.decorationKeys, today: today() });
         },
         // { shown, details } keys searched on member rows
         searchTiers() {
