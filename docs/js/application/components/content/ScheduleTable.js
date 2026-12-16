@@ -216,6 +216,8 @@ export const ScheduleTableComponent = {
                             title: c.canonicalName
                                 ? `${c.rawValue} is named ${c.canonicalName} through the index`
                                 : 'Missing from index: ' + c.rawValue,
+                            // The canonical name stands in for the schedule's value (still searched; in the title)
+                            replacesValue: !!c.canonicalName,
                             action: c.clickable ? c.action : null
                         }));
                     case 'Ship':

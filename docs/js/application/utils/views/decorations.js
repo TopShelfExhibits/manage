@@ -31,3 +31,14 @@ export function placeDecorations(decorations, decorationKeys, row, displayedKeys
     rowLevel.push(...safe(null));
     return { byKey, rowLevel };
 }
+
+/**
+ * Whether a key's cards stand in for its value: one has replacesValue (the schedule's canonical
+ * index name for a value). Renderers then draw the cards without the value; an editable cell keeps
+ * its editor. Search still reads the value.
+ * @param {Object[]} cards
+ * @returns {boolean}
+ */
+export function cardsReplaceValue(cards) {
+    return Array.isArray(cards) && cards.some(card => card?.replacesValue);
+}

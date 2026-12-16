@@ -1,6 +1,6 @@
 import { html } from '../../utils/template-helpers.js';
 import { hasDisplayValue } from '../../utils/views/fieldFormat.js';
-import { placeDecorations } from '../../utils/views/decorations.js';
+import { placeDecorations, cardsReplaceValue } from '../../utils/views/decorations.js';
 import { CellRenderer, DecorationCards } from './cells.js';
 
 /**
@@ -33,7 +33,8 @@ export const RowDetailsComponent = {
     methods: {
         cardsFor(key) {
             return this.decorationsByKey?.get?.(key) || [];
-        }
+        },
+        cardsReplaceValue
     },
     template: html`
         <div v-if="gridFields.length > 0" class="details-grid">
@@ -41,6 +42,7 @@ export const RowDetailsComponent = {
                 <label>{{ field.label ?? field.key }}{{ withColon ? ':' : '' }}</label>
                 <span>
                     <CellRenderer
+                        v-if="!cardsReplaceValue(cardsFor(field.key))"
                         :row="row"
                         :field="field"
                         renderer="details"

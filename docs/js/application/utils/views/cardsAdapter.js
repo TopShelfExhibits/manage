@@ -16,7 +16,7 @@
  */
 import { formatText, escapeHtml } from './fieldFormat.js';
 import { colorFor, rowColorFor } from './viewColor.js';
-import { placeDecorations } from './decorations.js';
+import { placeDecorations, cardsReplaceValue } from './decorations.js';
 import { bucketRows } from './buckets.js';
 
 function lineText(row, keys, resolved) {
@@ -32,7 +32,7 @@ function lineHtml(row, keys, resolved, inlineCards) {
         const field = resolved.fieldMap.get(k) || { key: k };
         const text = formatText(row[k], field);
         let html = '';
-        if (text !== '') {
+        if (text !== '' && !cardsReplaceValue((inlineCards.get(k) || []).filter(c => !c.status && !c.action))) {
             const color = colorFor(row, field, resolved);
             const safe = escapeHtml(text).replace(/\n/g, '<br>');
             html = color ? `<span class="card ${escapeHtml(color)} value-badge">${safe}</span>` : safe;

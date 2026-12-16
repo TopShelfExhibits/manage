@@ -362,8 +362,7 @@ export const IndexResolutionComponent = {
                         :class="option.buttonClass || 'white'"
                         style="text-align: left;"
                     >
-                        {{ option.label }}
-                        <small v-if="option.abbreviations?.length">{{ option.abbreviations.join(', ') }}</small>
+                        {{ option.label }}<small v-if="option.abbreviations?.length">, {{ option.abbreviations.join(', ') }}</small>
                     </button>
                 </li>
                 <li>

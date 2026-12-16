@@ -436,7 +436,7 @@ class productionUtils_uncached {
         const topScore = candidates[0]?.score ?? 0;
         const topCandidates = includeAllCandidates
             ? candidates.sort((a, b) => a.name.localeCompare(b.name))
-            : candidates.filter(c => c.score >= 0.9 || (c.score >= 0.5 && c.score >= topScore - 0.12));
+            : candidates.filter(c => c.score >= SUGGESTION_SCORE.strong || (c.score >= SUGGESTION_SCORE.floor && c.score >= topScore - SUGGESTION_SCORE.window));
 
         const options = [];
 
@@ -1596,22 +1596,28 @@ function _mergeAbbreviations(existingText, nextToken) {
 }
 
 // Index names ranked by closeness to a value missing from the index (getReferenceResolutionOptions):
-// the edit distance to the name, plus bonuses for a shared start, an abbreviation the value's
-// initials suggest (_guessAbbreviations) and shared words
+// for the name or its closest abbreviation, the edit distance plus bonuses for a shared start and
+// shared words; plus a bonus for an abbreviation the value's initials suggest (_guessAbbreviations).
+// Suggestions only, for a person to choose from: the index match (_resolveIndexName) is stricter.
 function _rankReferenceCandidates(rawValue, indexData) {
     const rawKey = normalizeMatchKey(rawValue);
     const guessed = new Set(_guessAbbreviations(rawValue).map(normalizeMatchKey));
-    const rawWords = new Set(normalizeText(rawValue).toUpperCase().split(/\s+/).filter(Boolean));
-    return (indexData || []).map(entry => {
-        const nameKey = normalizeMatchKey(entry.name);
-        const nameWords = new Set(entry.name.toUpperCase().split(/\s+/).filter(Boolean));
-        const sharedWords = [...rawWords].filter(word => nameWords.has(word)).length;
-        const score = 1 - _editDistance(rawKey, nameKey) / Math.max(rawKey.length, nameKey.length, 1)
-            + (nameKey.startsWith(rawKey) || rawKey.startsWith(nameKey) ? 0.2 : 0)
+    const words = (text) => new Set(normalizeText(text).toUpperCase().split(/\s+/).filter(Boolean));
+    const rawWords = words(rawValue);
+    const tokenScore = (token) => {
+        const key = normalizeMatchKey(token);
+        const tokenWords = words(token);
+        const shared = [...rawWords].filter(word => tokenWords.has(word)).length;
+        return 1 - _editDistance(rawKey, key) / Math.max(rawKey.length, key.length, 1)
+            + (key.startsWith(rawKey) || rawKey.startsWith(key) ? 0.2 : 0)
+            + (rawWords.size && tokenWords.size ? shared / Math.max(rawWords.size, tokenWords.size) * 0.25 : 0);
+    };
+    return (indexData || []).map(entry => ({
+        name: entry.name,
+        abbreviations: entry.abbreviations,
+        score: Math.max(...[entry.name, ...entry.abbreviations].map(tokenScore))
             + (entry.abbreviations.some(abbr => guessed.has(normalizeMatchKey(abbr))) ? 0.35 : 0)
-            + (rawWords.size && nameWords.size ? sharedWords / Math.max(rawWords.size, nameWords.size) * 0.25 : 0);
-        return { name: entry.name, abbreviations: entry.abbreviations, score };
-    }).sort((a, b) => b.score - a.score);
+    })).sort((a, b) => b.score - a.score);
 }
 
 // Levenshtein edit distance: every insertion, deletion or substitution counts 1
@@ -1672,6 +1678,11 @@ function _findOverride(overrides, identifierLower) {
 function _isIgnoreOverride(override) {
     return override.schedule === IGNORE_KEYWORD || override.packlist === IGNORE_KEYWORD;
 }
+
+// The resolution modal's suggestions (_rankReferenceCandidates scores): every candidate scoring
+// strong, and those within window of the best above floor. Looser than the index match: the user
+// decides.
+const SUGGESTION_SCORE = { strong: 0.9, floor: 0.45, window: 0.2 };
 
 // Fuzzy thresholds per index: show names vary more than client names
 const INDEX_FUZZY_THRESHOLD = { client: 2, show: 2.5 };

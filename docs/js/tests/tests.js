@@ -47,6 +47,7 @@ import { resolveView, resolveAction, pickView, mergeView, matchesKeyPattern, set
 import { SEARCH_LIMITS, searchWords, matchRow, matchRows, makeHighlighter } from '../application/utils/views/searchMatch.js';
 import { formatValue, formatText } from '../application/utils/views/fieldFormat.js';
 import { rowsToCards, bucketRowsToCards } from '../application/utils/views/cardsAdapter.js';
+import { cardsReplaceValue } from '../application/utils/views/decorations.js';
 import { rowsToChart } from '../application/utils/views/chartAdapter.js';
 import { bucketKey, bucketRows, bucketLabel, aggregate } from '../application/utils/views/buckets.js';
 import { applyColorRule, colorFor, rowColorFor } from '../application/utils/views/viewColor.js';
@@ -3042,6 +3043,28 @@ test('INDEX NAMES', 'a fuzzy match never changes, adds or drops a word of 1-3 ch
     assertEqual(await show('EPIC YGM'), 'EPIC YGM', 'a 3-letter word changed');
     assertEqual([await show('ETAIL EAT'), await show('BECKERS HIT 2')], ['ETAIL EAT', 'BECKERS HIT 2'], 'a short word lengthened, a short word dropped');
     assertEqual([await show('HITECH'), await show('Beckers Hospital Reveiw')], ['HITEC', 'BECKERS HOSPITAL REVIEW'], 'typos in longer words still match');
+});
+
+// The resolution modal suggests more than the index matches: names scored by their abbreviations too,
+// and names whose short words differ (SUGGESTION_SCORE). The user decides. Same fixtures as above.
+test('INDEX NAMES', 'suggestions are looser than the match: abbreviations count, short words may differ', async () => {
+    const suggested = async (value) => (await Requests.getScheduleReferenceResolutionOptions('show', value, false))
+        .options.filter(o => o.actionType === 'add-abbreviation').map(o => o.canonicalName).sort();
+    assertEqual(await suggested('STAGE D'), ['STAGE A', 'STAGE B', 'STAGE C'], 'every stage, though STAGE D matches none');
+    assertEqual(await suggested('SHOPTALK EU'), ['SHOPTALK', 'SHOPTALK FALL'], 'SHOPTALK FALL through its abbreviation SHOPTALK F');
+    assertEqual(await ProductionUtils.resolveIndexName('show', 'SHOPTALK EU', true), 'SHOPTALK EU', 'the match itself stays strict');
+});
+
+// The schedule's white card (a canonical index name) has replacesValue: renderers draw it in place of
+// the value (cardsReplaceValue), which search still reads. The cards layout draws only plain cards
+// inline, so it keeps the value beside an actionable one.
+test('INDEX NAMES', 'a canonical-name card stands in for the value it names', async () => {
+    assertEqual([cardsReplaceValue([{ message: 'AUSTAL USA', replacesValue: true }]), cardsReplaceValue([{ message: '⚠' }]), cardsReplaceValue(null)], [true, false, false], 'the flag');
+    const r = withViewWarnings(() => resolveView([{ key: 'show' }, { key: 'client' }], { id: 'cards', layout: 'cards', cards: { card: [['show'], ['client']] } })).result;
+    const rows = [{ show: 'WORKBOAT', client: 'Austal' }];
+    const card = (extra) => rowsToCards(rows, r, { decorations: (row, key) => key === 'client' ? [{ message: 'AUSTAL USA', class: 'white', replacesValue: true, ...extra }] : [], decorationKeys: ['client'] })[0].content;
+    assertEqual([card({}).includes('AUSTAL USA'), card({}).includes('Austal<') || card({}).startsWith('Austal')], [true, false], 'the card alone');
+    assertEqual(card({ action: () => {} }).startsWith('Austal'), true, 'an actionable card is not drawn there, so the value stays');
 });
 
 // The abbreviation manager's index read and remove (after the test before, TECHCORP has TCORP)
