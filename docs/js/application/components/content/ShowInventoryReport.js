@@ -1,4 +1,4 @@
-import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, offsetToISO, getAutoColorClass } from '../../index.js';
+import { html, DataView, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, getAutoColorClass } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 
@@ -16,8 +16,8 @@ export const ShowInventoryReport = {
     data() {
         return {
             reportStore: null,
-            referenceDate: null, // The active schedule filter's start (ISO date), or 0 (today)
-            endDate: null, // ISO date derived from the active schedule filter (end)
+            referenceDate: null, // The active schedule filter's start: an ISO date or a day offset (0: today)
+            endDate: null, // Its end, the same way (null: open)
             ctgFilter: null, // Optional filter for item categories (string or null)
             searchFilter: null, // Schedule filter parameters
             searchParams: null, // Text search parameters
@@ -191,21 +191,10 @@ export const ShowInventoryReport = {
                 filter.dateFilters = searchData.dateFilters;
             }
 
-            // Mirror InventoryItemTimeline: read top-level resolved dates first, then fall back
-            // to dateFilters. ScheduleFilterSelect resolves 'Date' column filters into
-            // top-level startDate/endDate; Ship-column filters must be resolved here manually.
-            let resolvedStart = searchData?.startDate ?? null;
-            let resolvedEnd   = searchData?.endDate   ?? null;
-
-            if (!resolvedStart || !resolvedEnd) {
-                const shipAfterFilter  = searchData.dateFilters?.find(f => f.column === 'Ship' && f.type === 'after');
-                const shipBeforeFilter = searchData.dateFilters?.find(f => f.column === 'Ship' && f.type === 'before');
-                if (!resolvedStart) resolvedStart = offsetToISO(shipAfterFilter?.value);
-                if (!resolvedEnd)   resolvedEnd   = offsetToISO(shipBeforeFilter?.value);
-            }
-
-            this.referenceDate = resolvedStart ?? 0; // A day offset: today
-            this.endDate = resolvedEnd ?? null;
+            // The filter's window, ISO dates or day offsets (the API counts offsets from today); no
+            // start: today
+            this.referenceDate = searchData.startDate ?? 0;
+            this.endDate = searchData.endDate ?? null;
 
             // Apply text filters (filters on the same column are kept together and OR'd)
             Object.assign(searchParams, textFiltersToSearchParams(searchData.textFilters));
@@ -297,7 +286,7 @@ export const ShowInventoryReport = {
             const dateFilters = this.referenceDate !== null
                 ? [
                     { column: 'Date', value: this.referenceDate, type: 'after' },
-                    ...(this.endDate ? [{ column: 'Date', value: this.endDate, type: 'before' }] : [])
+                    ...(this.endDate !== null ? [{ column: 'Date', value: this.endDate, type: 'before' }] : [])
                   ]
                 : null;
             const finalPath = dateFilters

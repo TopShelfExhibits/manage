@@ -1,4 +1,4 @@
-import { html, getReactiveStore, Requests, authState, NavigationRegistry, buildTextFilterParameters, parseTextFilterParameters, LoadingBarComponent, createAnalysisConfig, parseDateFilterParameters, buildDateFilterParameters, toISODateString, parseDate, toUSDateString, offsetToISO, Priority, DataView } from '../../index.js';
+import { html, getReactiveStore, Requests, authState, NavigationRegistry, buildTextFilterParameters, parseTextFilterParameters, LoadingBarComponent, createAnalysisConfig, parseDateFilterParameters, buildDateFilterParameters, parseDate, toUSDateString, offsetToISO, todayISOString, today, Priority, DataView } from '../../index.js';
 import { columnTypeMap, columnTypeOf } from '../../../data_management/utils/column-types.js';
 
 // Filter types that take no values: "is empty" (text filters), "checked" / "unchecked" (checkbox filters)
@@ -98,19 +98,16 @@ function cleanFilters(filters) {
     });
 }
 
-// Shared utility: Resolve a window start/end from a dateFilters array.
-// Finds the first after/before filter regardless of column and extracts their values as ISO strings.
-// Returns { startDate, endDate } — either may be null if not present or not resolvable.
-function resolveWindowDates(dateFilters) {
-    if (!dateFilters?.length) return { startDate: null, endDate: null };
-    const afterFilter  = dateFilters.find(f => f.type === 'after');
-    const beforeFilter = dateFilters.find(f => f.type === 'before');
-    // Values can be ISO strings or numeric offsets; only include real date strings
-    const toDateStr = (v) => (v != null && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : null;
-    return {
-        startDate: toDateStr(afterFilter?.value)  ?? null,
-        endDate:   toDateStr(beforeFilter?.value) ?? null
+// The window a dateFilters array sets: the first 'after' and 'before' filters' values, whatever
+// their column, as given: an ISO date or a day offset from today (null for an identifier or none).
+// Offsets stay offsets, so each reader counts from its own today: the API from getToday, a
+// component from today(), and a page left open follows the date.
+function filterWindow(dateFilters) {
+    const value = (type) => {
+        const v = dateFilters?.find(f => f.type === type)?.value;
+        return offsetToISO(v) ? v : null;
     };
+    return { startDate: value('after'), endDate: value('before') };
 }
 
 // Shared utility: Initialize saved searches store
@@ -446,15 +443,10 @@ export const ScheduleAdvancedFilter = {
             filter.mode = oldMode === 'date' ? 'offset' : 'date';
             if (oldValue !== '' && oldValue != null) {
                 if (oldMode === 'offset' && !isNaN(Number(oldValue))) {
-                    const date = new Date();
-                    date.setDate(date.getDate() + Number(oldValue));
-                    filter.value = toISODateString(date);
+                    filter.value = offsetToISO(Number(oldValue));
                 } else if (oldMode === 'date' && typeof oldValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(oldValue)) {
-                    const targetDate = parseDate(oldValue);
-                    const today = new Date();
-                    today.setHours(0, 0, 0, 0);
-                    targetDate.setHours(0, 0, 0, 0);
-                    filter.value = Math.round((targetDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+                    // Both at local noon, so rounding absorbs a daylight saving change
+                    filter.value = Math.round((parseDate(oldValue) - parseDate(todayISOString())) / (1000 * 60 * 60 * 24));
                 } else {
                     filter.value = '';
                 }
@@ -467,9 +459,7 @@ export const ScheduleAdvancedFilter = {
                 return 'Offset Mode';
             }
             if (filter.mode === 'offset' && filter.value !== '' && !isNaN(Number(filter.value))) {
-                const date = new Date();
-                date.setDate(date.getDate() + Number(filter.value));
-                return toUSDateString(date) || toISODateString(date);
+                return toUSDateString(parseDate(offsetToISO(Number(filter.value), today())));
             }
             return null;
         },
@@ -684,12 +674,10 @@ export const ScheduleAdvancedFilter = {
         },
         async emitSearchSelected() {
             const dateFilters = this.buildDateFiltersFromState();
-            const windowDates = resolveWindowDates(dateFilters);
             const searchData = {
                 dateFilters: dateFilters,
                 textFilters: getValidTextFilters(this.textFilters),
-                startDate: windowDates.startDate,
-                endDate:   windowDates.endDate
+                ...filterWindow(dateFilters)
             };
             
             // Call callback if in modal mode, otherwise emit to parent
@@ -723,9 +711,8 @@ export const ScheduleAdvancedFilter = {
                     this.nextFilterId = 1;
                 }
             } else {
-                // Fallback: no saved "Upcoming" — apply a sensible default (today onward)
-                const today = toISODateString(new Date());
-                this.loadDateFilters([{ column: 'Date', value: today, type: 'after' }]);
+                // Fallback: no saved "Upcoming" — today onward (an offset, so it stays today onward)
+                this.loadDateFilters([{ column: 'Date', value: 0, type: 'after' }]);
                 this.textFilters = [];
                 this.nextFilterId = 1;
             }
@@ -1137,30 +1124,6 @@ export const ScheduleAdvancedFilter = {
     `
 };
 
-// Resolves ISO strings and numeric day-offsets from dateFilters to displayable dates synchronously.
-// Finds the first after/before filter regardless of column.
-function computeDisplayDates(dateFilters) {
-    if (!dateFilters?.length) return { startDate: null, endDate: null };
-    const afterFilter  = dateFilters.find(f => f.type === 'after');
-    const beforeFilter = dateFilters.find(f => f.type === 'before');
-    return {
-        startDate: offsetToISO(afterFilter?.value) ?? null,
-        endDate:   offsetToISO(beforeFilter?.value) ?? null
-    };
-}
-
-/**
- * The dates a ScheduleFilterSelect choice covers, as ISO dates (null for an open end): its
- * startDate and endDate, else its 'after' and 'before' date filters (day offsets from today
- * resolved). For pages that filter by date rather than by schedule rows (the item timeline, the
- * expected work).
- * @param {Object|null} searchData - The search-selected event's value
- * @returns {{ startDate: string|null, endDate: string|null }}
- */
-export function searchDateRange(searchData) {
-    const filters = computeDisplayDates(searchData?.dateFilters);
-    return { startDate: searchData?.startDate ?? filters.startDate, endDate: searchData?.endDate ?? filters.endDate };
-}
 
 // Async-resolves overlap-mode saved searches (Return/Ship column with identifier value).
 async function resolveOverlapDisplayDates(dateFilters) {
@@ -1195,14 +1158,15 @@ export const ScheduleDateRangeCard = {
     },
     data() {
         return {
+            // ISO dates or day offsets (filterWindow)
             displayStart: null,
             displayEnd: null
         };
     },
     computed: {
         dateRangeDisplay() {
-            if (!this.displayStart && !this.displayEnd) return null;
-            const fmt = (iso) => toUSDateString(parseDate(iso)) ?? '?';
+            if (this.displayStart === null && this.displayEnd === null) return null;
+            const fmt = (value) => toUSDateString(parseDate(offsetToISO(value, today()))) ?? '?';
             return `${fmt(this.displayStart)} → ${fmt(this.displayEnd)}`;
         }
     },
@@ -1226,11 +1190,11 @@ export const ScheduleDateRangeCard = {
                 this.appContext?.currentPath
             );
             const dateFilters = params.dateFilters || [];
-            const { startDate, endDate } = computeDisplayDates(dateFilters);
+            const { startDate, endDate } = filterWindow(dateFilters);
             this.displayStart = startDate ?? params.startDate ?? null;
             this.displayEnd   = endDate   ?? params.endDate   ?? null;
             // Async-resolve overlap identifier dates if sync returned nothing
-            if (!this.displayStart && !this.displayEnd && dateFilters.length) {
+            if (this.displayStart === null && this.displayEnd === null && dateFilters.length) {
                 resolveOverlapDisplayDates(dateFilters).then(({ startDate: s, endDate: e }) => {
                     if (s || e) { this.displayStart = s; this.displayEnd = e; }
                 });
@@ -1501,14 +1465,12 @@ export const ScheduleFilterSelect = {
                 }, replaceHistory);
             } else if (option.type === 'search') {
                 const cleanDateFilters = cleanFilters(option.searchData.dateFilters) || [];
-                const { startDate, endDate } = computeDisplayDates(cleanDateFilters);
                 const searchData = {
                     type: 'search',
                     name: option.searchData.name,
                     dateFilters: cleanDateFilters,
                     textFilters: cleanFilters(option.searchData.textFilters) || [],
-                    startDate,
-                    endDate
+                    ...filterWindow(cleanDateFilters)
                 };
                 this.$emit('search-selected', searchData);
                 this.updateURLFromSearch(option.searchData, replaceHistory);
@@ -1654,20 +1616,18 @@ export const ScheduleFilterSelect = {
                 this.lastNonCustomValue = `search-${matchedSearchIndex}`;
                 const matchedSearch = savedSearches[matchedSearchIndex];
                 const cleanDateFilters = cleanFilters(matchedSearch.dateFilters) || [];
-                const { startDate, endDate } = computeDisplayDates(cleanDateFilters);
                 this.$emit('search-selected', {
                     type: 'search',
                     name: matchedSearch.name,
                     dateFilters: cleanDateFilters,
                     textFilters: cleanFilters(matchedSearch.textFilters) || [],
-                    startDate,
-                    endDate
+                    ...filterWindow(cleanDateFilters)
                 });
                 return;
             }
             
             // URL params don't match any saved search - show as custom search
-            const { startDate: customStart, endDate: customEnd } = computeDisplayDates(filter.dateFilters);
+            const { startDate: customStart, endDate: customEnd } = filterWindow(filter.dateFilters);
             this.selectedValue = 'custom';
             this.$emit('search-selected', {
                 type: 'url',

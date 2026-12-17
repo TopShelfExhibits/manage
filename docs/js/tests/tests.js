@@ -67,7 +67,7 @@ import { networkState, CONNECTION, trackRequest, checkConnection, onConnectionCh
 import { SEVERITY, remainingSeverity } from '../data_management/utils/severity.js';
 import { severityColor, statusColor } from '../application/utils/severity.js';
 import { getAutoColorClass } from '../application/utils/autoColor.js';
-import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, categoryUntrackedCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry, today } from '../application/index.js';
+import { getReactiveStore, createAnalysisConfig, itemVariantCards, itemShortageCards, categoryUntrackedCards, NavigationRegistry, isMarkedForDeletion, paramToggleValue, editAccess, canEdit, isAdmin, getPreferencesStore, undoRegistry, today, ScheduleFilterSelect, InventoryItemTimeline } from '../application/index.js';
 import { calculateStoreDiff, applyDiffToData, saveDirtyStoresToUserData, createReactiveStore } from '../application/utils/reactiveStores.js';
 import { editLockMixin } from '../application/utils/editLock.js';
 import { resolveEditAccess, editAreaOfPage, editAreaOfTable, editAreasOfRowChanges } from '../data_management/utils/helpers.js';
@@ -7114,6 +7114,31 @@ test('DATE ROLLOVER', "the UI's today() follows the rollover", async () => {
         pinToday(null);
     }
     assertEqual(await waitFor(() => today() === todayISOString()), true, 'back to the real date');
+});
+
+// A saved search 'Ship after 0, before 30' (day offsets) reaches the page as offsets, and the page
+// counts them from today(): 2025-01-01 to 2025-01-31 with today pinned, the next day after it.
+test('DATE ROLLOVER', 'a schedule filter passes day offsets on, and pages count them from today()', async () => {
+    const waitFor = async (cond) => { for (let i = 0; i < 80 && !cond(); i++) await new Promise(r => setTimeout(r, 25)); return cond(); };
+    const emitted = [];
+    const select = { $emit: (event, data) => emitted.push(data), updateURLFromSearch() {} };
+    ScheduleFilterSelect.methods.applyOption.call(select, { type: 'search', value: 'search-0', searchData: {
+        name: 'Next 30 days', textFilters: [],
+        dateFilters: [{ column: 'Ship', value: 0, type: 'after' }, { column: 'Ship', value: 30, type: 'before' }]
+    } });
+    assertEqual([emitted[0].startDate, emitted[0].endDate], [0, 30], 'offsets emitted as offsets');
+    const page = { filterStart: emitted[0].startDate, filterEnd: emitted[0].endDate };
+    const range = () => [InventoryItemTimeline.computed.filterStartDate.call(page), InventoryItemTimeline.computed.filterEndDate.call(page)];
+    try {
+        pinToday(ALERTS_TODAY);
+        assertEqual(await waitFor(() => today() === ALERTS_TODAY), true, 'pinned date');
+        assertEqual(range(), ['2025-01-01', '2025-01-31'], 'counted from today');
+        pinToday('2025-01-02');
+        assertEqual(await waitFor(() => today() === '2025-01-02'), true, 'next day');
+        assertEqual(range(), ['2025-01-02', '2025-02-01'], 'and from the next day after the rollover');
+    } finally {
+        pinToday(null);
+    }
 });
 
 test('DATE ROLLOVER', 'date colours count from the today they are given', async () => {

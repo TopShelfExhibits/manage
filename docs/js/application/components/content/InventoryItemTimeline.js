@@ -1,4 +1,4 @@
-import { html, Requests, NavigationRegistry, DataView, ScheduleFilterSelect, searchDateRange, getReactiveStore, toISODateString, today, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap } from '../../index.js';
+import { html, Requests, NavigationRegistry, DataView, ScheduleFilterSelect, getReactiveStore, toISODateString, offsetToISO, today, THUMBNAIL_FIELD, getItemThumbnailsStore, itemThumbnailMap } from '../../index.js';
 import { CellRenderer } from '../interface/cells.js';
 import { valueMatchesAny, searchWords } from '../../utils/views/searchMatch.js';
 import { viewPacklistCard } from '../../utils/packlistLinks.js';
@@ -95,8 +95,9 @@ export const InventoryItemTimeline = {
     },
     data() {
         return {
-            filterStartDate: null,
-            filterEndDate: null,
+            // The date filter's window (ISO dates or day offsets; null for an open end)
+            filterStart: null,
+            filterEnd: null,
             resolvedItemId: null,
             itemThumbnailsStore: getItemThumbnailsStore(),
             // The item's thumbnail, read only here (it is edited on its category page)
@@ -119,6 +120,13 @@ export const InventoryItemTimeline = {
             const row = { itemNumber: this.resolvedItemId };
             if (map.has(this.resolvedItemId)) row.thumbnail = map.get(this.resolvedItemId);
             return row;
+        },
+        // The window as ISO dates, offsets counted from today (so the range follows the date)
+        filterStartDate() {
+            return offsetToISO(this.filterStart, today());
+        },
+        filterEndDate() {
+            return offsetToISO(this.filterEnd, today());
         },
         timelineStore() {
             if (!this.resolvedItemId) return null;
@@ -210,11 +218,9 @@ export const InventoryItemTimeline = {
             }
         },
         handleScheduleSearch(searchData) {
-            // ISO dates either way (a day-offset preset resolved), so the timeline store always gets
-            // ISO strings; the timelineStore computed reacts to the change
-            const { startDate, endDate } = searchDateRange(searchData);
-            this.filterStartDate = startDate;
-            this.filterEndDate = endDate;
+            // The timelineStore computed reacts to the change
+            this.filterStart = searchData?.startDate ?? null;
+            this.filterEnd = searchData?.endDate ?? null;
         },
         hasSearchMatch(value) {
             return valueMatchesAny(value, this.searchWords);

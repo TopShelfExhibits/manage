@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, ScheduleFilterSelect, searchDateRange, today, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
+import { html, DataView, ButtonBar, ScheduleFilterSelect, offsetToISO, today, WORK_ALL_DONE_COLUMN, Requests, getReactiveStore, getPreferencesStore, invalidateCache, resolveWorkSettings, WORK_CATEGORIES } from '../../index.js';
 import { monthLabel } from './InventoryProjectionReport.js';
 
 const showsText = (n) => `${n} show${n === 1 ? '' : 's'}`;
@@ -138,15 +138,22 @@ export const ExpectedWorkReport = {
     },
     data() {
         return {
-            // The date filter's range (ISO dates; null for an open end)
-            filterStartDate: null,
-            filterEndDate: null,
+            // The date filter's window (ISO dates or day offsets; null for an open end)
+            filterStart: null,
+            filterEnd: null,
             thisYear: new Date().getFullYear(),
             WORK_FIELDS,
             WORK_VIEWS
         };
     },
     computed: {
+        // The window as ISO dates, offsets counted from today (so the range follows the date)
+        filterStartDate() {
+            return offsetToISO(this.filterStart, today());
+        },
+        filterEndDate() {
+            return offsetToISO(this.filterEnd, today());
+        },
         // The date filter starts today or later: this month from today (Requests.getExpectedWork)
         fromToday() {
             return !!this.filterStartDate && this.filterStartDate >= today();
@@ -176,9 +183,8 @@ export const ExpectedWorkReport = {
     },
     methods: {
         handleScheduleSearch(searchData) {
-            const { startDate, endDate } = searchDateRange(searchData);
-            this.filterStartDate = startDate;
-            this.filterEndDate = endDate;
+            this.filterStart = searchData?.startDate ?? null;
+            this.filterEnd = searchData?.endDate ?? null;
         },
         openDetails() {
             this.$modal.custom(ExpectedWorkDetails, { size: 'page', fromToday: this.fromToday }, 'Expected work details');

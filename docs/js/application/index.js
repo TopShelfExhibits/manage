@@ -46,7 +46,7 @@ export { ButtonBar } from './components/interface/buttonBar.js';
 export { ContentHeaderComponent } from './components/interface/contentHeaderComponent.js';
 export { RowDetailsComponent, RowDetailsModal } from './components/interface/rowDetailsComponent.js';
 export { DashboardToggleComponent } from './components/interface/navigationComponents.js';
-export { ScheduleFilterSelect, ScheduleDateRangeCard, InventoryCategoryFilter, searchDateRange } from './components/interface/filterComponents.js';
+export { ScheduleFilterSelect, ScheduleDateRangeCard, InventoryCategoryFilter } from './components/interface/filterComponents.js';
 
 // hamburger menus
 export { hamburgerMenuRegistry } from './utils/HamburgerMenuRegistry.js';

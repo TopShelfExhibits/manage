@@ -1,4 +1,4 @@
-import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, offsetToISO, ProposalUtils } from '../../index.js';
+import { html, DataView, ButtonBar, Requests, getReactiveStore, createAnalysisConfig, NavigationRegistry, THUMBNAIL_FIELD, readRowMetadata, getItemThumbnailsStore, itemThumbnailMap, withItemThumbnails, ScheduleFilterSelect, InventoryCategoryFilter, Priority, invalidateCache, QUANTITY_SOURCES, toISODateString, ProposalUtils } from '../../index.js';
 import { textFiltersToSearchParams } from '../../../data_management/utils/helpers.js';
 import { thumbnailStyle } from '../../utils/views/viewStyles.js';
 import { getProposalsStore } from '../../utils/inventoryProposals.js';
@@ -320,16 +320,10 @@ export const InventoryItemReport = {
                 filter.dateFilters = searchData.dateFilters;
             }
 
-            let resolvedStart = searchData?.startDate ?? null;
-            let resolvedEnd   = searchData?.endDate   ?? null;
-            if (!resolvedStart || !resolvedEnd) {
-                const shipAfterFilter  = searchData.dateFilters?.find(f => f.column === 'Ship' && f.type === 'after');
-                const shipBeforeFilter = searchData.dateFilters?.find(f => f.column === 'Ship' && f.type === 'before');
-                if (!resolvedStart) resolvedStart = offsetToISO(shipAfterFilter?.value);
-                if (!resolvedEnd)   resolvedEnd   = offsetToISO(shipBeforeFilter?.value);
-            }
-            this.referenceDate = resolvedStart ?? 0; // A day offset: today
-            this.endDate = resolvedEnd ?? null;
+            // The filter's window, ISO dates or day offsets (the API counts offsets from today); no
+            // start: today
+            this.referenceDate = searchData.startDate ?? 0;
+            this.endDate = searchData.endDate ?? null;
 
             // Apply text filters (filters on the same column are kept together and OR'd)
             Object.assign(searchParams, textFiltersToSearchParams(searchData.textFilters));
