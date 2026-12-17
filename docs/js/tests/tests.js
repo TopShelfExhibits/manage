@@ -1945,14 +1945,20 @@ test('FIND SCOPES', 'a link built with the page search takes it from the box', (
 // Leaving a page whose box holds a search its URL lacks writes it into the page's history entry
 // (replace) before the new page's entry is pushed, so Back opens the page as it was left.
 // Back/forward records nothing: the browser is already on the target's entry.
+// The test runs without yielding: handleNavigateToPath has no await, so its calls are recorded
+// when it returns. The live app never runs while the test's router and signed-in flag are in
+// place, so a live page's search box can't write through the test's router, and the app never
+// sees the flag change.
 test('FIND SCOPES', 'leaving a page records its typed search in its history entry', () => withSearchMemory(async () => {
     const calls = [];
+    const navigations = [];
     const savedRouter = NavigationRegistry.urlRouter;
     const route = NavigationRegistry.getRoute('inventory/furniture');
     const savedParams = route?.lastParameters;
     const savedAuthenticated = authState.isAuthenticated;
     NavigationRegistry.urlRouter = { updateURL: (path, push) => calls.push([path, push]) };
     authState.isAuthenticated = true; // signed out, a navigation keeps the path and writes no URL
+    const navigate = (data) => navigations.push(NavigationRegistry.handleNavigateToPath(data, { currentPath: 'inventory' }));
     try {
         if (route) route.lastParameters = {};
         NavigationRegistry.noteLiveSearch('inventory', 'chair');
@@ -1969,20 +1975,21 @@ test('FIND SCOPES', 'leaving a page records its typed search in its history entr
 
         calls.length = 0;
         NavigationRegistry.noteLiveSearch('inventory', 'chair');
-        await NavigationRegistry.handleNavigateToPath({ targetPath: 'inventory/furniture' }, { currentPath: 'inventory' });
+        navigate({ targetPath: 'inventory/furniture' });
         assertEqual(calls, [
             ['inventory?{"searchTerm":"chair"}', false],
             ['inventory/furniture?{"searchTerm":"chair"}', true]
         ], 'a click: the left page entry gets the search, then the target is pushed with it');
 
         calls.length = 0;
-        await NavigationRegistry.handleNavigateToPath({ targetPath: 'inventory/furniture', isBrowserNavigation: true }, { currentPath: 'inventory' });
+        navigate({ targetPath: 'inventory/furniture', isBrowserNavigation: true });
         assertEqual(calls, [], 'back/forward: nothing recorded or pushed');
     } finally {
         NavigationRegistry.urlRouter = savedRouter;
         authState.isAuthenticated = savedAuthenticated;
         if (route) route.lastParameters = savedParams;
     }
+    await Promise.all(navigations);
 }));
 
 // ── Group 24b: Dashboard Layout ───────────────────────────────────────────────
