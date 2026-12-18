@@ -1059,6 +1059,12 @@ button.view-select-menu:hover {
     border-radius: var(--radius-lg);
     overflow: hidden;
     margin: var(--padding-md);
+    /* A column no taller than the visible screen (dvh: a phone's browser bars shown), its content
+       scrolling under the header. --modal-max-height is the one height limit. */
+    --modal-max-height: calc(100dvh - 2 * var(--padding-lg));
+    display: flex;
+    flex-direction: column;
+    max-height: var(--modal-max-height);
 }
 .modal:has(.modal-header) {
     padding-top: 0px;
@@ -1071,6 +1077,7 @@ button.view-select-menu:hover {
     padding: var(--padding-md);
     align-items: center;
     box-shadow: 0 12px 14px -18px var(--color-shadow);
+    flex: none;
 }
 .modal-header h1 {
     margin: 0;
@@ -1099,7 +1106,8 @@ button.view-select-menu:hover {
     box-sizing: content-box;
     padding: var(--modal-pad);
     width: min(var(--modal-width, 360px), calc(100vw - 2 * var(--padding-md) - 2px - 2 * var(--modal-pad)));
-    max-height: calc(100vh - var(--padding-lg) * 4 - var(--padding-md) * 1);
+    flex: 1 1 auto;
+    min-height: 0; /* shrinks to the modal's height limit, and scrolls */
     overflow: auto;
 }
 .modal.size-card { --modal-width: 360px; }
@@ -1109,9 +1117,9 @@ button.view-select-menu:hover {
     width: auto;
     max-width: calc(100vw - 2 * var(--padding-md) - 2px - 2 * var(--modal-pad));
 }
-/* Fixed viewport height, like the dashboard .tall card */
-.modal.tall > .content {
-    height: calc(100vh - var(--padding-lg) * 4 - var(--padding-md) * 1);
+/* Fixed viewport height, like the dashboard .tall card: the content takes what the header leaves */
+.modal.tall {
+    height: var(--modal-max-height);
 }
 
 /* Hamburger Menu & Other Specific Modal Styles */
